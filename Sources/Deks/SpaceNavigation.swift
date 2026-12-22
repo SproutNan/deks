@@ -50,11 +50,10 @@ enum SpaceSnapshot {
 @MainActor
 final class SpaceNavigation {
     static let shared = SpaceNavigation()
-    private var desktops = [String: UInt64]()
     private var navigating = false
     private var pending: (key: String, group: UUID, reverse: Bool)?
 
-    private func route(_ display: SpaceSnapshot.Display, key: String, group: Workspace, remember: Bool = true) -> [UInt64] {
+    private func route(_ display: SpaceSnapshot.Display, key: String, group: Workspace) -> [UInt64] {
         let tracker = WindowTracker.shared
         var windows = Set<UInt32>(), apps = Set<Int32>()
         for ref in group.assignedWindows {
@@ -96,11 +95,7 @@ final class SpaceNavigation {
                 windows.insert(wid)
             }
         }
-        if remember, display.spaces.contains(where: { $0.id == display.current && $0.type == 0 }) {
-            desktops[key] = display.current
-        }
-        return NativeSpace.route(display.spaces, current: display.current, remembered: desktops[key],
-                                 windows: windows, applications: apps)
+        return NativeSpace.route(display.spaces, windows: windows, applications: apps)
     }
 
     func badgeTitle(key: String, group: Workspace, display: SpaceSnapshot.Display?) -> String {
@@ -132,7 +127,7 @@ final class SpaceNavigation {
             report("no_owned_fullscreen", count: allowed.count)
             return
         }
-        guard let target = NativeSpace.destination(allowed, current: display.current, reverse: reverse),
+        guard let target = NativeSpace.destination(display.spaces, allowed: allowed, current: display.current, reverse: reverse),
               let space = display.spaces.first(where: { $0.id == target }) else {
             report("no_destination", count: allowed.count)
             return
@@ -159,8 +154,7 @@ final class SpaceNavigation {
                       latest.current == current, latest.spaces == display.spaces,
                       let activeGroup = WorkspaceManager.shared.workspaces.first(where: { $0.id == group.id })
                 else { report("changed", count: allowed.count); return }
-                // Do not record temporary desktops traversed during this gesture.
-                let stillAllowed = route(latest, key: key, group: activeGroup, remember: false)
+                let stillAllowed = route(latest, key: key, group: activeGroup)
                 if latest.spaces.contains(where: { $0.id == next && $0.type == 4 }),
                    !stillAllowed.contains(next) { return }
                 if let offset = NativeSpace.adjacentOffset(latest.spaces, current: current, target: next) {

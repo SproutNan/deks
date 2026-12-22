@@ -37,12 +37,16 @@ private final class SwipeInput: @unchecked Sendable {
             }
         }
         if fingers == 3 && count != 3 { fingers = 4 }
-        let reverse = lock.withLock {
+        let fingerRight = lock.withLock {
             gestures[UInt(bitPattern: device), default: SwipePolicy()].sample(
                 count: fingers, center: center, time: time)
         }
-        if let reverse {
-            DispatchQueue.main.async { TrackpadSwipe.shared.cycle(reverse: reverse) }
+        if let fingerRight {
+            DispatchQueue.main.async {
+                let natural = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
+                let left = SwipePolicy.movesLeft(fingerRight: fingerRight, natural: natural)
+                TrackpadSwipe.shared.cycle(reverse: left)
+            }
         }
     }
 }

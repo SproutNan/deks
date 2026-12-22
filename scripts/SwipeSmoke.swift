@@ -3,6 +3,10 @@ import Foundation
 @main
 struct SwipeSmoke {
     static func main() {
+        precondition(SwipePolicy.movesLeft(fingerRight: false, natural: false))
+        precondition(!SwipePolicy.movesLeft(fingerRight: true, natural: false))
+        precondition(!SwipePolicy.movesLeft(fingerRight: false, natural: true))
+        precondition(SwipePolicy.movesLeft(fingerRight: true, natural: true))
         var gesture = SwipePolicy()
         func sample(_ n: Int, _ x: CGFloat, _ y: CGFloat, _ t: Double) -> Bool? {
             gesture.sample(count: n, center: CGPoint(x: x, y: y), time: t)
@@ -45,35 +49,39 @@ struct SwipeSmoke {
         precondition(NativeSpace.adjacentOffset(spaces, current: 3, target: 5) == nil)
         precondition(NativeSpace.adjacentOffset(spaces, current: 5, target: 1) == nil)
         precondition(NativeSpace.adjacentOffset(spaces, current: 5, target: 5) == nil)
-        let route = NativeSpace.route(spaces, current: 3, remembered: 2, windows: [30], applications: [200])
-        precondition(route == [2,3,5])
-        precondition(NativeSpace.destination(route, current: 3, reverse: false) == 5)
-        precondition(NativeSpace.destination(route, current: 2, reverse: true) == 5)
-        precondition(NativeSpace.destination(route, current: 5, reverse: false) == 2)
-        precondition(NativeSpace.destination(route, current: 4, reverse: false) == 2)
+        let route = NativeSpace.route(spaces, windows: [30], applications: [200])
+        precondition(route == [1,2,3,5])
+        func next(_ current: UInt64, left: Bool) -> UInt64? {
+            NativeSpace.destination(spaces, allowed: route, current: current, reverse: left)
+        }
+        precondition(next(3, left: false) == 5)
+        precondition(next(4, left: false) == 5)
+        precondition(next(4, left: true) == 3)
+        precondition(next(1, left: true) == nil)
+        precondition(next(5, left: false) == nil)
+        precondition(next(99, left: true) == nil)
         // Two desktops followed by two full-screen windows (left HP).
         let left = Array(spaces.prefix(4))
-        let leftRoute = NativeSpace.route(left, current: 3, remembered: nil,
-                                          windows: [30,40], applications: [])
-        precondition(leftRoute == [2,3,4])
-        precondition(NativeSpace.steps(left, allowed: leftRoute, current: 4, target: 2) == [3,2])
-        precondition(NativeSpace.steps(left, allowed: leftRoute, current: 2, target: 4) == [3,4])
-        // An intervening desktop is OK, an unrelated full screen is not.
-        precondition(NativeSpace.steps(spaces, allowed: [1,3], current: 1, target: 3) == [2,3])
-        precondition(NativeSpace.steps(spaces, allowed: [1,3], current: 3, target: 1) == [2,1])
-        precondition(NativeSpace.steps(spaces, allowed: [2,3,5], current: 3, target: 5) == nil)
-        precondition(NativeSpace.steps(spaces, allowed: [2,3,5], current: 3, target: 4) == nil)
-        precondition(NativeSpace.steps(spaces, allowed: [2,3], current: 2, target: 3) == [3])
-        precondition(NativeSpace.steps(spaces, allowed: [2,3], current: 3, target: 2) == [2])
-        let empty = NativeSpace.route(spaces, current: 1, remembered: 2, windows: [], applications: [])
-        precondition(empty == [1])
-        precondition(NativeSpace.destination(empty, current: 1, reverse: false) == nil)
-        precondition(NativeSpace.destination(empty, current: 4, reverse: true) == nil)
+        let leftRoute = NativeSpace.route(left, windows: [30,40], applications: [])
+        precondition(leftRoute == [1,2,3,4])
+        for (i, id) in leftRoute.enumerated() {
+            for reverse in [false, true] {
+                let target = NativeSpace.destination(left, allowed: leftRoute, current: id, reverse: reverse)
+                let index = i + (reverse ? -1 : 1)
+                precondition(target == (leftRoute.indices.contains(index) ? leftRoute[index] : nil))
+            }
+        }
+        precondition(NativeSpace.steps(spaces, allowed: route, current: 3, target: 5) == nil)
+        precondition(NativeSpace.steps(spaces, allowed: route, current: 3, target: 4) == nil)
+        let empty = NativeSpace.route(spaces, windows: [], applications: [])
+        precondition(empty == [1,2])
+        precondition(NativeSpace.destination(spaces, allowed: empty, current: 1, reverse: false) == 2)
+        precondition(NativeSpace.destination(spaces, allowed: empty, current: 2, reverse: false) == nil)
         let owner = UUID()
         precondition(NativeSpace.canRecover(owners: [owner], group: owner, missing: 1, unmatched: 1))
         precondition(!NativeSpace.canRecover(owners: [owner, UUID()], group: owner, missing: 1, unmatched: 1))
         precondition(!NativeSpace.canRecover(owners: [owner], group: owner, missing: 1, unmatched: 2))
-        precondition(NativeSpace.destination([], current: 2, reverse: true) == nil)
+        precondition(NativeSpace.destination([], allowed: [], current: 2, reverse: true) == nil)
         print("Swipe checks passed")
     }
 }

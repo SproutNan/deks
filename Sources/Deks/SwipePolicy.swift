@@ -3,6 +3,10 @@ import Foundation
 /// One decision per contact sequence. Reject four-finger system gestures
 /// even if a finger lifts before the others.
 struct SwipePolicy {
+    static func movesLeft(fingerRight: Bool, natural: Bool) -> Bool {
+        natural ? fingerRight : !fingerRight
+    }
+
     private var origin: CGPoint?
     private var start = 0.0
     private var blocked = false
@@ -35,7 +39,7 @@ struct SwipePolicy {
     }
 }
 
-/// Ordered like Mission Control, with just the last desktop and owned full screens.
+/// Ordered like Mission Control, with every desktop and only owned full screens.
 struct NativeSpace: Equatable {
     let id: UInt64
     let type: Int
@@ -46,15 +50,9 @@ struct NativeSpace: Equatable {
         owners == [group] && missing == 1 && unmatched == 1
     }
 
-    static func route(_ spaces: [Self], current: UInt64, remembered: UInt64?,
-                      windows: Set<UInt32>, applications: Set<Int32>) -> [UInt64] {
-        let desktops = spaces.filter { $0.type == 0 }.map(\.id)
-        let from = spaces.firstIndex { $0.id == current } ?? 0
-        let nearest = spaces.indices.filter { spaces[$0].type == 0 }
-            .min { abs($0 - from) < abs($1 - from) }.map { spaces[$0].id }
-        let desktop = [current, remembered, nearest].compactMap { $0 }.first(where: desktops.contains)
+    static func route(_ spaces: [Self], windows: Set<UInt32>, applications: Set<Int32>) -> [UInt64] {
         return spaces.compactMap { space in
-            if space.id == desktop { return space.id }
+            if space.type == 0 { return space.id }
             guard space.type == 4 else { return nil }
             if let window = space.window, windows.contains(window) { return space.id }
             if let pid = space.pid, applications.contains(pid) { return space.id }
@@ -82,9 +80,18 @@ struct NativeSpace: Equatable {
         return path.map(\.id)
     }
 
-    static func destination(_ route: [UInt64], current: UInt64, reverse: Bool) -> UInt64? {
-        guard route.count > 1 else { return nil }
-        guard let i = route.firstIndex(of: current) else { return reverse ? route.last : route.first }
-        return route[(i + (reverse ? route.count - 1 : 1)) % route.count]
+    // Search in physical order even if a four-finger swipe has landed
+    // on an excluded Space. Never wrap at either edge.
+    static func destination(_ spaces: [Self], allowed: [UInt64], current: UInt64,
+                            reverse: Bool) -> UInt64? {
+        guard let i = spaces.firstIndex(where: { $0.id == current }) else { return nil }
+        let step = reverse ? -1 : 1
+        var index = i + step
+        while spaces.indices.contains(index) {
+            let id = spaces[index].id
+            if allowed.contains(id) { return id }
+            index += step
+        }
+        return nil
     }
 }
