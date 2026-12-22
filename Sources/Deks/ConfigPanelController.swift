@@ -50,9 +50,9 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
 
     private let leftPopup = NSPopUpButton()
     private let rightPopup = NSPopUpButton()
-    private let addWorkspaceButton = NSButton(title: "+ Add Workspace", target: nil, action: nil)
+    private let addWorkspaceButton = NSButton(title: "+ 新建工作间", target: nil, action: nil)
     private let deleteWorkspaceButton = NSButton(
-        title: "Delete Workspace", target: nil, action: nil)
+        title: "删除工作间", target: nil, action: nil)
 
     private let dragType = NSPasteboard.PasteboardType(rawValue: "com.deks.window.drag")
 
@@ -85,20 +85,21 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     private var preferencesTabView = NSView()
     private var aboutTabView = NSView()
 
+    private let dockButton = NSButton(title: "添加到程序坞", target: nil, action: nil)
     private let leftNameField = NSTextField()
     private let leftColorSegment = NSSegmentedControl()
     private let leftIdleToggle = NSButton(
-        checkboxWithTitle: "Pause in background", target: nil, action: nil)
+        checkboxWithTitle: "后台暂停", target: nil, action: nil)
     private let logoInHeaderToggle = NSButton(
-        checkboxWithTitle: "Show Deks logo in menu bar", target: nil, action: nil)
+        checkboxWithTitle: "在菜单栏显示 Deks 图标", target: nil, action: nil)
     private let developerDiagnosticsToggle = NSButton(
-        checkboxWithTitle: "Enable developer diagnostics logs", target: nil, action: nil)
+        checkboxWithTitle: "启用开发者诊断日志", target: nil, action: nil)
     private let windowGapSlider = NSSlider()
     private let windowGapValueLabel = NSTextField(labelWithString: "10 px")
-    private let openLogsFolderButton = NSButton(title: "Open Logs Folder", target: nil, action: nil)
-    private let quitSelectedAppButton = NSButton(title: "Quit Selected App", target: nil, action: nil)
-    private let resetDataButton = NSButton(title: "Reset All Data", target: nil, action: nil)
-    private let quitDeksButton = NSButton(title: "Quit Deks", target: nil, action: nil)
+    private let openLogsFolderButton = NSButton(title: "打开日志文件夹", target: nil, action: nil)
+    private let quitSelectedAppButton = NSButton(title: "退出所选应用", target: nil, action: nil)
+    private let resetDataButton = NSButton(title: "重置所有数据", target: nil, action: nil)
+    private let quitDeksButton = NSButton(title: "退出 Deks", target: nil, action: nil)
     private let settingsLogoView = NSImageView()
     private var renameDebounceWorkItem: DispatchWorkItem?
     private let colorChoices: [WorkspaceColor] = [
@@ -202,7 +203,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         headerCard.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerCard)
 
-        let titleLabel = NSTextField(labelWithString: "Deks Settings")
+        let titleLabel = NSTextField(labelWithString: "Deks 设置")
         titleLabel.font = .systemFont(ofSize: 22, weight: .semibold)
         titleLabel.textColor = .labelColor
         titleLabel.isEditable = false
@@ -218,7 +219,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
 
         let subtitleLabel = NSTextField(
             labelWithString:
-                "Organize windows into workspaces, learn the shortcuts, tune preferences.")
+                "在工作间中整理窗口，查看快捷键并调整偏好设置。")
         subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.maximumNumberOfLines = 2
@@ -238,10 +239,10 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         headerCard.addSubview(quitDeksButton)
 
         tabBar.segmentCount = 4
-        tabBar.setLabel("Workspaces", forSegment: 0)
-        tabBar.setLabel("Shortcuts", forSegment: 1)
-        tabBar.setLabel("Preferences", forSegment: 2)
-        tabBar.setLabel("About", forSegment: 3)
+        tabBar.setLabel("工作间", forSegment: 0)
+        tabBar.setLabel("快捷键", forSegment: 1)
+        tabBar.setLabel("偏好设置", forSegment: 2)
+        tabBar.setLabel("关于", forSegment: 3)
         tabBar.setWidth(110, forSegment: 0)
         tabBar.setWidth(110, forSegment: 1)
         tabBar.setWidth(110, forSegment: 2)
@@ -282,13 +283,13 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         workspacesTabView.addSubview(splitView)
         tabContainer.addSubview(workspacesTabView)
 
-        let leftSectionLabel = NSTextField(labelWithString: "Workspace Details")
+        let leftSectionLabel = NSTextField(labelWithString: "工作间详情")
         leftSectionLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         leftSectionLabel.textColor = .tertiaryLabelColor
         leftSectionLabel.translatesAutoresizingMaskIntoConstraints = false
         leftContainer.addSubview(leftSectionLabel)
 
-        let rightSectionLabel = NSTextField(labelWithString: "Window Assignment")
+        let rightSectionLabel = NSTextField(labelWithString: "分配窗口")
         rightSectionLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         rightSectionLabel.textColor = .tertiaryLabelColor
         rightSectionLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -316,7 +317,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         deleteWorkspaceButton.font = .systemFont(ofSize: 12, weight: .semibold)
         deleteWorkspaceButton.bezelStyle = .rounded
 
-        leftNameField.placeholderString = "Workspace Name"
+        leftNameField.placeholderString = "工作间名称"
         leftNameField.font = .systemFont(ofSize: 13, weight: .bold)
         leftNameField.controlSize = .large
         leftNameField.delegate = self
@@ -353,7 +354,11 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         quitSelectedAppButton.setContentHuggingPriority(.required, for: .horizontal)
         quitSelectedAppButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let actionsRow = NSStackView(views: [quitSelectedAppButton])
+        dockButton.target = self
+        dockButton.action = #selector(addToDock)
+        dockButton.controlSize = .small
+        dockButton.toolTip = "再次点击当前工作间图标可返回上一个工作间。添加时程序坞会短暂刷新。"
+        let actionsRow = NSStackView(views: [quitSelectedAppButton, dockButton])
         actionsRow.orientation = .horizontal
         actionsRow.alignment = .centerY
         actionsRow.spacing = 8
@@ -576,25 +581,25 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
 
         let groups: [(String, [(String, String)])] = [
             (
-                "GLOBAL",
+                "全局快捷键",
                 [
-                    ("⌃⌥W", "Open the window command palette (Raycast-style)"),
-                    ("\(switchMod)1 … \(switchMod)9", "Jump to workspace 1 through 9"),
-                    ("⌃⇧1 … ⌃⇧9", "Send the focused window to workspace 1 through 9"),
-                    ("⌥⇥", "Quick switcher — hold ⌥, tap ⇥ to cycle forward"),
-                    ("⌥⇧⇥", "Quick switcher — cycle backward"),
-                    ("⌃⇧N", "Create and switch to a new workspace"),
-                    ("⌃⇧D", "Toggle Deks on / off"),
+                    ("⌃⌥W", "打开窗口命令面板"),
+                    ("\(switchMod)1 … \(switchMod)9", "切换到第 1 至 9 个工作间"),
+                    ("⌃⇧1 … ⌃⇧9", "将当前窗口移到第 1 至 9 个工作间"),
+                    ("⌥⇥", "按住 ⌥，轻按 ⇥ 依次切换工作间"),
+                    ("⌥⇧⇥", "反向切换工作间"),
+                    ("⌃⇧N", "新建并切换到该工作间"),
+                    ("⌃⇧D", "启用或停用 Deks"),
                 ]
             ),
             (
-                "COMMAND PALETTE",
+                "命令面板",
                 [
-                    ("↑ ↓", "Move up / down through the command list"),
-                    ("⇥ / ⇧⇥", "Switch target window in the active workspace"),
-                    ("⏎", "Run the selected command on the target window"),
-                    ("⎋", "Close the palette without running anything"),
-                    ("Type", "Fuzzy-filter commands by name"),
+                    ("↑ ↓", "上下选择命令"),
+                    ("⇥ / ⇧⇥", "切换当前工作间内的目标窗口"),
+                    ("⏎", "对目标窗口执行所选命令"),
+                    ("⎋", "关闭面板并取消操作"),
+                    ("输入文字", "按名称模糊搜索命令"),
                 ]
             ),
         ]
@@ -711,7 +716,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         windowGapValueLabel.translatesAutoresizingMaskIntoConstraints = false
         windowGapValueLabel.widthAnchor.constraint(equalToConstant: 48).isActive = true
 
-        let gapCaption = NSTextField(labelWithString: "Window gap")
+        let gapCaption = NSTextField(labelWithString: "窗口间距")
         gapCaption.font = .systemFont(ofSize: 12, weight: .medium)
         gapCaption.textColor = .labelColor
         gapCaption.setContentHuggingPriority(.required, for: .horizontal)
@@ -745,15 +750,15 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         resetDataButton.setContentHuggingPriority(.required, for: .horizontal)
 
         let appearanceSection = makePreferencesSection(
-            title: "APPEARANCE",
+            title: "外观",
             rows: [logoInHeaderToggle]
         )
         let layoutSection = makePreferencesSection(
-            title: "LAYOUT",
+            title: "布局",
             rows: [gapRow]
         )
         let advancedSection = makePreferencesSection(
-            title: "ADVANCED",
+            title: "高级",
             rows: [diagnosticsRow, resetDataButton]
         )
 
@@ -820,13 +825,13 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         nameLabel.alignment = .center
 
         let versionLabel = NSTextField(
-            labelWithString: "Version \(Self.appVersionString())")
+            labelWithString: "版本 \(Self.appVersionString())")
         versionLabel.font = .systemFont(ofSize: 12, weight: .regular)
         versionLabel.textColor = .secondaryLabelColor
         versionLabel.alignment = .center
 
         let taglineLabel = NSTextField(
-            labelWithString: "Workspaces, window layouts, and keyboard-driven focus for macOS.")
+            labelWithString: "在 Mac 上管理工作间、排列窗口，用键盘快速切换焦点。")
         taglineLabel.font = .systemFont(ofSize: 12, weight: .regular)
         taglineLabel.textColor = .tertiaryLabelColor
         taglineLabel.alignment = .center
@@ -835,7 +840,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         taglineLabel.preferredMaxLayoutWidth = 380
 
         let githubButton = NSButton(
-            title: "View on GitHub", target: self, action: #selector(openGitHubClicked))
+            title: "在 GitHub 上查看", target: self, action: #selector(openGitHubClicked))
         githubButton.bezelStyle = .rounded
         githubButton.controlSize = .regular
         githubButton.font = .systemFont(ofSize: 12, weight: .medium)
@@ -845,7 +850,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         githubButton.imageHugsTitle = true
 
         let updatesButton = NSButton(
-            title: "Check for Updates",
+            title: "检查更新",
             target: self, action: #selector(openReleasesClicked))
         updatesButton.bezelStyle = .rounded
         updatesButton.controlSize = .regular
@@ -861,7 +866,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         buttonRow.spacing = 10
 
         let creditsLabel = NSTextField(
-            labelWithString: "Made with care by Neel Bansal.")
+            labelWithString: "由 Neel Bansal 开发")
         creditsLabel.font = .systemFont(ofSize: 11, weight: .regular)
         creditsLabel.textColor = .tertiaryLabelColor
         creditsLabel.alignment = .center
@@ -909,15 +914,15 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
 
         let wss = WorkspaceManager.shared.workspaces
 
-        leftPopup.addItem(withTitle: "Available Unassigned Windows")
+        leftPopup.addItem(withTitle: "未分配的窗口")
         leftPopup.lastItem?.representedObject = "unassigned"
-        rightPopup.addItem(withTitle: "Available Unassigned Windows")
+        rightPopup.addItem(withTitle: "未分配的窗口")
         rightPopup.lastItem?.representedObject = "unassigned"
 
         for ws in wss {
-            leftPopup.addItem(withTitle: "Workspace: \(ws.name)")
+            leftPopup.addItem(withTitle: "工作间 · \(ws.displayName)")
             leftPopup.lastItem?.representedObject = ws.id
-            rightPopup.addItem(withTitle: "Workspace: \(ws.name)")
+            rightPopup.addItem(withTitle: "工作间 · \(ws.displayName)")
             rightPopup.lastItem?.representedObject = ws.id
         }
 
@@ -1003,7 +1008,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
 
     @objc private func addWorkspaceClicked() {
         let count = WorkspaceManager.shared.workspaces.count
-        let name = "Workspace \(count + 1)"
+        let name = "工作间 \(count + 1)"
         let color = colorChoices[count % colorChoices.count]
         let ws = WorkspaceManager.shared.createWorkspace(name: name, color: color)
 
@@ -1012,28 +1017,36 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         reloadData()
     }
 
+    @objc private func addToDock() {
+        guard case .workspace(let id) = leftMode else { return }
+        commitWorkspaceRename(closeAfterCommit: false)
+        guard let ws = WorkspaceManager.shared.workspaces.first(where: { $0.id == id }) else { return }
+        do { try DockLauncher.install(ws) }
+        catch { NSAlert(error: error).runModal() }
+    }
+
     @objc private func deleteWorkspaceClicked() {
         guard case .workspace(let id) = leftMode else { return }
 
         if WorkspaceManager.shared.workspaces.count <= 1 {
             let alert = NSAlert()
             alert.alertStyle = .informational
-            alert.messageText = "Cannot delete the last workspace"
-            alert.informativeText = "Create another workspace first, then delete this one."
-            alert.addButton(withTitle: "OK")
+            alert.messageText = "无法删除最后一个工作间"
+            alert.informativeText = "请先新建一个工作间，再删除这个工作间。"
+            alert.addButton(withTitle: "好")
             alert.runModal()
             return
         }
 
         let targetName =
-            WorkspaceManager.shared.workspaces.first(where: { $0.id == id })?.name
-            ?? "this workspace"
+            WorkspaceManager.shared.workspaces.first(where: { $0.id == id })?.displayName
+            ?? "此工作间"
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Delete workspace?"
-        alert.informativeText = "This will remove \"\(targetName)\" and its window assignments."
-        alert.addButton(withTitle: "Delete")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = "删除工作间？"
+        alert.informativeText = "将删除「\(targetName)」及其窗口分配记录。"
+        alert.addButton(withTitle: "删除")
+        alert.addButton(withTitle: "取消")
 
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
@@ -1113,7 +1126,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         for (index, color) in colorChoices.enumerated() {
             leftColorSegment.setLabel("", forSegment: index)
             leftColorSegment.setImage(swatchImage(color: color.nsColor), forSegment: index)
-            leftColorSegment.setToolTip(color.rawValue.capitalized, forSegment: index)
+            leftColorSegment.setToolTip(color.displayName, forSegment: index)
             leftColorSegment.setWidth(24, forSegment: index)
         }
     }
@@ -1161,13 +1174,15 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         if case .workspace(let id) = leftMode,
             let ws = WorkspaceManager.shared.workspaces.first(where: { $0.id == id })
         {
-            leftNameField.stringValue = ws.name
+            leftNameField.stringValue = ws.displayName
             leftColorSegment.selectedSegment = colorIndex(ws.color)
             leftIdleToggle.state = ws.idleOptimization ? .on : .off
+            dockButton.isHidden = false
             leftNameField.isHidden = false
             leftColorSegment.isHidden = false
             leftIdleToggle.isHidden = false
         } else {
+            dockButton.isHidden = true
             leftNameField.isHidden = true
             leftColorSegment.isHidden = true
             leftIdleToggle.isHidden = true
@@ -1423,7 +1438,7 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
         {
             let displayTitle =
                 win.title.trimmingCharacters(in: .whitespaces).isEmpty
-                ? "Main Application Window" : win.title
+                ? "应用主窗口" : win.title
             titleLabel.stringValue = displayTitle
         }
 
@@ -1578,11 +1593,11 @@ extension ConfigPanelController: NSTextFieldDelegate {
     @objc private func resetDataClicked() {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Reset all workspace data?"
+        alert.messageText = "重置所有工作间数据？"
         alert.informativeText =
-            "This will delete all workspaces and their window assignments, then create a fresh Default workspace with your current windows."
-        alert.addButton(withTitle: "Reset")
-        alert.addButton(withTitle: "Cancel")
+            "将删除所有工作间和窗口分配记录，并把当前窗口放入新建的默认工作间。"
+        alert.addButton(withTitle: "重置")
+        alert.addButton(withTitle: "取消")
 
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
@@ -1594,7 +1609,7 @@ extension ConfigPanelController: NSTextFieldDelegate {
 
         // Clear in-memory state and recreate a single Default workspace
         WorkspaceManager.shared.workspaces.removeAll()
-        let defaultWs = WorkspaceManager.shared.createWorkspace(name: "Default", color: .blue)
+        let defaultWs = WorkspaceManager.shared.createWorkspace(name: "默认工作间", color: .blue)
         WorkspaceManager.shared.activeWorkspaceId = defaultWs.id
 
         // Re-discover current windows and assign them all to Default

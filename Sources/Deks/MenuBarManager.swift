@@ -158,7 +158,7 @@ class MenuBarManager: NSObject {
         let activeWs = WorkspaceManager.shared.workspaces.first {
             $0.id == WorkspaceManager.shared.activeWorkspaceId
         }
-        let title = activeWs?.name ?? "Deks"
+        let title = activeWs?.displayName ?? "Deks"
         let compactTitle = compactMenuBarTitle(title)
         let color = activeWs?.color.nsColor ?? .controlAccentColor
         let showLogo = Persistence.loadPreferences().showLogoInMenuBar
@@ -179,7 +179,7 @@ class MenuBarManager: NSObject {
 
         button.title = " " + compactTitle
         button.imagePosition = .imageLeft
-        button.toolTip = "Workspace: \(title)\n\(WindowTracker.shared.telemetrySummary())"
+        button.toolTip = "工作间：\(title)\n\(WindowTracker.shared.telemetrySummary())"
 
         if popover.isShown {
             if let vc = popover.contentViewController as? MenuBarViewController {
@@ -197,7 +197,7 @@ class MenuBarManager: NSObject {
     }
 
     fileprivate func compactWorkspaceSubtitle(from groupedApps: [String: Int]) -> String {
-        guard !groupedApps.isEmpty else { return "No windows assigned" }
+        guard !groupedApps.isEmpty else { return "尚未分配窗口" }
 
         let sorted = groupedApps.sorted { lhs, rhs in
             if lhs.value == rhs.value {
@@ -212,7 +212,7 @@ class MenuBarManager: NSObject {
 
         let remainingGroups = sorted.count - visible.count
         if remainingGroups > 0 {
-            return "\(visible.joined(separator: ", ")) +\(remainingGroups) more"
+            return "\(visible.joined(separator: "、")) 等，另有 \(remainingGroups) 个应用"
         }
         return visible.joined(separator: ", ")
     }
@@ -279,8 +279,8 @@ class MenuBarManager: NSObject {
         let activeWs = WorkspaceManager.shared.workspaces.first {
             $0.id == WorkspaceManager.shared.activeWorkspaceId
         }
-        let title = activeWs?.name ?? "Deks"
-        button.toolTip = "Workspace: \(title)\n\(WindowTracker.shared.telemetrySummary())"
+        let title = activeWs?.displayName ?? "Deks"
+        button.toolTip = "工作间：\(title)\n\(WindowTracker.shared.telemetrySummary())"
     }
 }
 
@@ -326,7 +326,7 @@ class MenuBarViewController: NSViewController {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
-        searchField.placeholderString = "Search workspaces, apps, windows"
+        searchField.placeholderString = "搜索工作间、应用或窗口"
         searchField.target = self
         searchField.action = #selector(searchChanged(_:))
         searchField.sendsSearchStringImmediately = true
@@ -480,9 +480,9 @@ class MenuBarViewController: NSViewController {
             return captured
         }()
         let hasFocus = focused != nil
-        let activeName = hasFocus ? (focused?.appName ?? "") : "No active window"
+        let activeName = hasFocus ? (focused?.appName ?? "") : "无活动窗口"
 
-        addSectionHeader("Last Focused")
+        addSectionHeader("上次使用的窗口")
 
         let row = NSStackView()
         row.orientation = .horizontal
@@ -521,7 +521,7 @@ class MenuBarViewController: NSViewController {
             let pinBtn = makeIconButton(
                 symbol: isPinned ? "pin.slash.fill" : "pin.fill",
                 tint: isPinned ? .systemOrange : .secondaryLabelColor,
-                tooltip: isPinned ? "Unpin window" : "Pin window",
+                tooltip: isPinned ? "取消固定窗口" : "固定窗口",
                 action: #selector(togglePinFocusedWindow)
             )
             row.addArrangedSubview(pinBtn)
@@ -529,7 +529,7 @@ class MenuBarViewController: NSViewController {
             let quitBtn = makeIconButton(
                 symbol: "xmark.circle.fill",
                 tint: .secondaryLabelColor,
-                tooltip: "Quit app",
+                tooltip: "退出应用",
                 action: #selector(quitFocusedApp)
             )
             row.addArrangedSubview(quitBtn)
@@ -544,10 +544,10 @@ class MenuBarViewController: NSViewController {
         if showDiagnostics {
             let telemetryText: String
             if telemetry.totalFailures == 0 {
-                telemetryText = "Window ops: healthy"
+                telemetryText = "窗口操作正常"
             } else {
                 telemetryText =
-                    "Window ops: \(telemetry.totalFailures) failures (hide \(telemetry.hideFailures), show \(telemetry.showFailures), focus \(telemetry.focusFailures))"
+                    "窗口操作失败 \(telemetry.totalFailures) 次（隐藏 \(telemetry.hideFailures) 次，显示 \(telemetry.showFailures) 次，聚焦 \(telemetry.focusFailures) 次）"
             }
             let telemetryLabel = NSTextField(labelWithString: telemetryText)
             telemetryLabel.font = .systemFont(ofSize: 10, weight: .medium)
@@ -563,7 +563,7 @@ class MenuBarViewController: NSViewController {
                 let formatter = RelativeDateTimeFormatter()
                 let relative = formatter.localizedString(for: lastFailureAt, relativeTo: Date())
                 let detailLabel = NSTextField(
-                    labelWithString: "Last failure \(relative): \(detail)")
+                    labelWithString: "最近一次失败（\(relative)）：\(detail)")
                 detailLabel.font = .systemFont(ofSize: 10, weight: .regular)
                 detailLabel.textColor = .tertiaryLabelColor
                 detailLabel.maximumNumberOfLines = 2
@@ -573,7 +573,7 @@ class MenuBarViewController: NSViewController {
         } else if telemetry.totalFailures > 0 {
             let warning = NSTextField(
                 labelWithString:
-                    "\(telemetry.totalFailures) window issue\(telemetry.totalFailures == 1 ? "" : "s")"
+                    "窗口操作失败 \(telemetry.totalFailures) 次"
             )
             warning.font = .systemFont(ofSize: 11, weight: .medium)
             warning.textColor = .systemOrange
@@ -585,10 +585,10 @@ class MenuBarViewController: NSViewController {
         popup.target = self
         popup.action = #selector(quickAssignChanged(_:))
         popup.font = .systemFont(ofSize: 12)
-        popup.addItem(withTitle: "Move window to…")
+        popup.addItem(withTitle: "移动窗口到…")
         popup.lastItem?.representedObject = nil
         for ws in WorkspaceManager.shared.workspaces {
-            popup.addItem(withTitle: ws.name)
+            popup.addItem(withTitle: ws.displayName)
             popup.lastItem?.representedObject = ws.id
         }
         popup.isEnabled = hasFocus
@@ -596,7 +596,7 @@ class MenuBarViewController: NSViewController {
         if let focused = focused {
             for ws in WorkspaceManager.shared.workspaces {
                 if ws.assignedWindows.contains(where: { $0.id == focused.id }) {
-                    popup.selectItem(withTitle: ws.name)
+                    popup.selectItem(withTitle: ws.displayName)
                     break
                 }
             }
@@ -605,7 +605,7 @@ class MenuBarViewController: NSViewController {
     }
 
     private func renderWorkspaceList(query: String) {
-        addSectionHeader("Workspaces")
+        addSectionHeader("工作间")
 
         let workspaces = WorkspaceManager.shared.workspaces
         let activeId = WorkspaceManager.shared.activeWorkspaceId
@@ -621,7 +621,7 @@ class MenuBarViewController: NSViewController {
             let subtitle = MenuBarManager.shared.compactWorkspaceSubtitle(from: groupedApps)
 
             if !query.isEmpty {
-                let workspaceMatch = normalized(ws.name).contains(query)
+                let workspaceMatch = normalized(ws.displayName).contains(query)
                 let appMatch = groupedApps.keys.contains(where: { normalized($0).contains(query) })
                 let titleMatch = ws.assignedWindows.contains(where: {
                     normalized($0.windowTitle).contains(query)
@@ -636,7 +636,7 @@ class MenuBarViewController: NSViewController {
 
             let row = WorkspaceRowView(
                 workspaceId: ws.id,
-                name: ws.name,
+                name: ws.displayName,
                 color: ws.color.nsColor,
                 subtitle: subtitle,
                 pinnedCount: pinnedCount,
@@ -650,7 +650,7 @@ class MenuBarViewController: NSViewController {
         }
 
         if rendered == 0 {
-            let empty = NSTextField(labelWithString: "No matches")
+            let empty = NSTextField(labelWithString: "没有匹配项")
             empty.font = .systemFont(ofSize: 11, weight: .regular)
             empty.textColor = .tertiaryLabelColor
             addRow(empty, spacingAfter: 4)
@@ -659,7 +659,7 @@ class MenuBarViewController: NSViewController {
 
     private func renderFooter() {
         let newBtn = makeFooterButton(
-            title: "New workspace",
+            title: "新建工作间",
             symbol: "plus.circle.fill",
             tint: .controlAccentColor,
             action: #selector(newWorkspaceClicked)
@@ -667,7 +667,7 @@ class MenuBarViewController: NSViewController {
         addRow(newBtn, spacingAfter: 2)
 
         let settingsBtn = makeFooterButton(
-            title: "Settings",
+            title: "设置",
             symbol: "gearshape.fill",
             tint: .secondaryLabelColor,
             action: #selector(settingsClicked)
@@ -677,7 +677,7 @@ class MenuBarViewController: NSViewController {
         if #available(macOS 13.0, *) {
             let enabled = (SMAppService.mainApp.status == .enabled)
             let loginBtn = makeFooterButton(
-                title: enabled ? "Launch at login · On" : "Launch at login",
+                title: enabled ? "登录时启动 · 已开启" : "登录时启动",
                 symbol: enabled ? "checkmark.circle.fill" : "power.circle",
                 tint: enabled ? .systemGreen : .secondaryLabelColor,
                 action: #selector(toggleLogin)
@@ -707,7 +707,7 @@ class MenuBarViewController: NSViewController {
         let workspaces = WorkspaceManager.shared.workspaces.map { ws in
             let ids = ws.assignedWindows.map(\.id.uuidString).joined(separator: ",")
             let pins = ws.assignedWindows.filter(\.isPinned).count
-            return "\(ws.id.uuidString)|\(ws.name)|\(ws.color.rawValue)|\(pins)|\(ids)"
+            return "\(ws.id.uuidString)|\(ws.displayName)|\(ws.color.rawValue)|\(pins)|\(ids)"
         }.joined(separator: "||")
 
         let focused = capturedLastFocused?.id.uuidString ?? "none"
@@ -846,7 +846,7 @@ class MenuBarViewController: NSViewController {
     @objc private func newWorkspaceClicked() {
         let count = WorkspaceManager.shared.workspaces.count
         let ws = WorkspaceManager.shared.createWorkspace(
-            name: "Workspace \(count + 1)", color: .purple)
+            name: "工作间 \(count + 1)", color: .purple)
         WorkspaceManager.shared.switchTo(
             workspaceId: ws.id,
             source: "menu_new_workspace"
@@ -949,7 +949,7 @@ final class WorkspaceRowView: NSView {
 
             let icon = NSImageView()
             icon.image = NSImage(
-                systemSymbolName: "pin.fill", accessibilityDescription: "Pinned windows")
+                systemSymbolName: "pin.fill", accessibilityDescription: "已固定的窗口")
             icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
             icon.contentTintColor = .tertiaryLabelColor
 

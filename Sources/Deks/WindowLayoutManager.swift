@@ -37,59 +37,59 @@ enum LayoutCommand: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .leftHalf: return "Left Half"
-        case .rightHalf: return "Right Half"
-        case .topHalf: return "Top Half"
-        case .bottomHalf: return "Bottom Half"
-        case .topLeftQuarter: return "Top-Left Quarter"
-        case .topRightQuarter: return "Top-Right Quarter"
-        case .bottomLeftQuarter: return "Bottom-Left Quarter"
-        case .bottomRightQuarter: return "Bottom-Right Quarter"
-        case .leftThird: return "Left Third"
-        case .centerThird: return "Center Third"
-        case .rightThird: return "Right Third"
-        case .leftTwoThirds: return "Left Two-Thirds"
-        case .rightTwoThirds: return "Right Two-Thirds"
-        case .maximize: return "Maximize"
-        case .almostMaximize: return "Almost Maximize"
-        case .center: return "Center"
-        case .restorePrevious: return "Restore Previous Size"
-        case .nextDisplay: return "Move to Next Display"
-        case .previousDisplay: return "Move to Previous Display"
-        case .tileWorkspaceAsGrid: return "Tile Workspace as Grid"
-        case .cascadeWorkspace: return "Cascade Workspace"
-        case .columnsWorkspace: return "Workspace as Columns"
-        case .rowsWorkspace: return "Workspace as Rows"
-        case .moveWindowForwardInWorkspace: return "Move Window Forward"
-        case .moveWindowBackwardInWorkspace: return "Move Window Backward"
-        case .bringWindowToFrontInWorkspace: return "Bring Window to Front"
-        case .sendWindowToBackInWorkspace: return "Send Window to Back"
-        case .focusNextWindowInWorkspace: return "Focus Next Window"
-        case .focusPreviousWindowInWorkspace: return "Focus Previous Window"
-        case .showHelp: return "Show Help"
+        case .leftHalf: return "左半屏"
+        case .rightHalf: return "右半屏"
+        case .topHalf: return "上半屏"
+        case .bottomHalf: return "下半屏"
+        case .topLeftQuarter: return "左上四分之一"
+        case .topRightQuarter: return "右上四分之一"
+        case .bottomLeftQuarter: return "左下四分之一"
+        case .bottomRightQuarter: return "右下四分之一"
+        case .leftThird: return "左侧三分之一"
+        case .centerThird: return "中间三分之一"
+        case .rightThird: return "右侧三分之一"
+        case .leftTwoThirds: return "左侧三分之二"
+        case .rightTwoThirds: return "右侧三分之二"
+        case .maximize: return "最大化"
+        case .almostMaximize: return "近似最大化"
+        case .center: return "居中"
+        case .restorePrevious: return "恢复原有大小"
+        case .nextDisplay: return "移至下一台显示器"
+        case .previousDisplay: return "移至上一台显示器"
+        case .tileWorkspaceAsGrid: return "网格平铺窗口"
+        case .cascadeWorkspace: return "层叠窗口"
+        case .columnsWorkspace: return "按列排列窗口"
+        case .rowsWorkspace: return "按行排列窗口"
+        case .moveWindowForwardInWorkspace: return "窗口前移一层"
+        case .moveWindowBackwardInWorkspace: return "窗口后移一层"
+        case .bringWindowToFrontInWorkspace: return "将窗口置于最前"
+        case .sendWindowToBackInWorkspace: return "将窗口置于最后"
+        case .focusNextWindowInWorkspace: return "聚焦下一个窗口"
+        case .focusPreviousWindowInWorkspace: return "聚焦上一个窗口"
+        case .showHelp: return "显示帮助"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .leftHalf, .rightHalf, .topHalf, .bottomHalf: return "Half"
+        case .leftHalf, .rightHalf, .topHalf, .bottomHalf: return "占屏幕的一半"
         case .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter:
-            return "Quarter"
-        case .leftThird, .centerThird, .rightThird: return "Third"
-        case .leftTwoThirds, .rightTwoThirds: return "Two-Thirds"
-        case .maximize, .almostMaximize: return "Fullscreen"
-        case .center: return "Center on screen"
-        case .restorePrevious: return "Undo last arrangement"
-        case .nextDisplay, .previousDisplay: return "Display"
+            return "占屏幕的四分之一"
+        case .leftThird, .centerThird, .rightThird: return "占屏幕的三分之一"
+        case .leftTwoThirds, .rightTwoThirds: return "占屏幕的三分之二"
+        case .maximize, .almostMaximize: return "填满可用区域"
+        case .center: return "在屏幕中央显示"
+        case .restorePrevious: return "撤销上次布局"
+        case .nextDisplay, .previousDisplay: return "显示器"
         case .tileWorkspaceAsGrid, .cascadeWorkspace, .columnsWorkspace, .rowsWorkspace:
-            return "All windows in active workspace"
+            return "排列当前工作间的所有窗口"
         case .moveWindowForwardInWorkspace, .moveWindowBackwardInWorkspace,
             .bringWindowToFrontInWorkspace, .sendWindowToBackInWorkspace:
-            return "Reorder in workspace (persisted)"
+            return "保存工作间内的窗口顺序"
         case .focusNextWindowInWorkspace, .focusPreviousWindowInWorkspace:
-            return "Cycle focus in active workspace"
+            return "在当前工作间内循环切换窗口"
         case .showHelp:
-            return "List every command with descriptions"
+            return "查看全部命令及说明"
         }
     }
 
@@ -123,8 +123,43 @@ enum LayoutCommand: String, CaseIterable {
     }
 
     /// Lowercased text used for fuzzy matching in the palette.
+    private var englishTitle: String {
+        switch self {
+        case .leftHalf: return "Left Half"
+        case .rightHalf: return "Right Half"
+        case .topHalf: return "Top Half"
+        case .bottomHalf: return "Bottom Half"
+        case .topLeftQuarter: return "Top-Left Quarter"
+        case .topRightQuarter: return "Top-Right Quarter"
+        case .bottomLeftQuarter: return "Bottom-Left Quarter"
+        case .bottomRightQuarter: return "Bottom-Right Quarter"
+        case .leftThird: return "Left Third"
+        case .centerThird: return "Center Third"
+        case .rightThird: return "Right Third"
+        case .leftTwoThirds: return "Left Two-Thirds"
+        case .rightTwoThirds: return "Right Two-Thirds"
+        case .maximize: return "Maximize"
+        case .almostMaximize: return "Almost Maximize"
+        case .center: return "Center"
+        case .restorePrevious: return "Restore Previous Size"
+        case .nextDisplay: return "Move to Next Display"
+        case .previousDisplay: return "Move to Previous Display"
+        case .tileWorkspaceAsGrid: return "Tile Workspace as Grid"
+        case .cascadeWorkspace: return "Cascade Workspace"
+        case .columnsWorkspace: return "Workspace as Columns"
+        case .rowsWorkspace: return "Workspace as Rows"
+        case .moveWindowForwardInWorkspace: return "Move Window Forward"
+        case .moveWindowBackwardInWorkspace: return "Move Window Backward"
+        case .bringWindowToFrontInWorkspace: return "Bring Window to Front"
+        case .sendWindowToBackInWorkspace: return "Send Window to Back"
+        case .focusNextWindowInWorkspace: return "Focus Next Window"
+        case .focusPreviousWindowInWorkspace: return "Focus Previous Window"
+        case .showHelp: return "Show Help"
+        }
+    }
+
     var searchText: String {
-        title.lowercased()
+        title + " " + englishTitle.lowercased() + " " + subtitle
     }
 }
 

@@ -99,10 +99,10 @@ class WindowTracker {
     func telemetrySummary() -> String {
         let t = operationTelemetry
         if t.totalFailures == 0 {
-            return "Window ops: healthy"
+            return "窗口操作正常"
         }
         return
-            "Window ops failures: \(t.totalFailures) (hide \(t.hideFailures), show \(t.showFailures), focus \(t.focusFailures))"
+            "窗口操作失败 \(t.totalFailures) 次（隐藏 \(t.hideFailures) 次，显示 \(t.showFailures) 次，聚焦 \(t.focusFailures) 次）"
     }
 
     private func matches(

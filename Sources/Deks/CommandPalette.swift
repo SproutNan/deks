@@ -37,7 +37,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
     private let scrollView = NSScrollView()
     private let targetLabel = NSTextField(labelWithString: "")
     private let hintLabel = NSTextField(
-        labelWithString: "↑↓ Navigate   ⇥ Switch Window   ⏎ Run   ⎋ Close")
+        labelWithString: "↑↓ 选择   ⇥ 切换窗口   ⏎ 执行   ⎋ 关闭")
 
     private let allCommands: [LayoutCommand] = LayoutCommand.allCases
     private var filteredItems: [PaletteItem] = []
@@ -109,7 +109,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
         visualEffect.addSubview(targetLabel)
 
         searchField.font = .systemFont(ofSize: 20, weight: .regular)
-        searchField.placeholderString = "Search window commands…"
+        searchField.placeholderString = "搜索窗口或命令…"
         searchField.delegate = self
         searchField.isBordered = false
         searchField.drawsBackground = false
@@ -291,10 +291,10 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
             var items: [PaletteItem] = []
             let suggestions = computeSuggestions()
             if !suggestions.isEmpty {
-                items.append(.header("Suggested"))
+                items.append(.header("推荐"))
                 items.append(contentsOf: suggestions)
             }
-            items.append(.header("All Commands"))
+            items.append(.header("所有命令"))
             items.append(contentsOf: allCommands.map { .command($0) })
             filteredItems = items
         } else {
@@ -336,15 +336,15 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
 
         var items: [PaletteItem] = []
         if let calcRow {
-            items.append(.header("Calculator"))
+            items.append(.header("计算器"))
             items.append(calcRow)
         }
         if !windowRows.isEmpty {
-            items.append(.header("Windows"))
+            items.append(.header("窗口"))
             items.append(contentsOf: windowRows)
         }
         if !commandRows.isEmpty {
-            items.append(.header("Commands"))
+            items.append(.header("命令"))
             items.append(contentsOf: commandRows)
         }
         return items
@@ -434,54 +434,54 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
         switch count {
         case 0, 1:
             suggestions.append(
-                .suggestion(.almostMaximize, reason: "Fill almost the whole screen"))
+                .suggestion(.almostMaximize, reason: "填满屏幕并保留边距"))
             suggestions.append(
-                .suggestion(.maximize, reason: "Fill the entire screen"))
+                .suggestion(.maximize, reason: "填满整个屏幕"))
             suggestions.append(
-                .suggestion(.center, reason: "Center without resizing"))
+                .suggestion(.center, reason: "居中并保持原有大小"))
         case 2:
             if isTall {
                 suggestions.append(
-                    .suggestion(.rowsWorkspace, reason: "Stack two windows top over bottom"))
+                    .suggestion(.rowsWorkspace, reason: "将两个窗口上下排列"))
                 suggestions.append(
-                    .suggestion(.columnsWorkspace, reason: "Split side by side"))
+                    .suggestion(.columnsWorkspace, reason: "左右并排"))
             } else {
                 suggestions.append(
-                    .suggestion(.columnsWorkspace, reason: "Split two windows side by side"))
+                    .suggestion(.columnsWorkspace, reason: "将两个窗口左右并排"))
                 suggestions.append(
-                    .suggestion(.rowsWorkspace, reason: "Stack top over bottom"))
+                    .suggestion(.rowsWorkspace, reason: "上下排列"))
             }
             suggestions.append(
-                .suggestion(.cascadeWorkspace, reason: "Overlap with a slight offset"))
+                .suggestion(.cascadeWorkspace, reason: "错开并层叠窗口"))
         case 3:
             if isWide {
                 suggestions.append(
-                    .suggestion(.columnsWorkspace, reason: "Three side-by-side columns"))
+                    .suggestion(.columnsWorkspace, reason: "并排分成三列"))
                 suggestions.append(
-                    .suggestion(.tileWorkspaceAsGrid, reason: "Tile three windows in a grid"))
+                    .suggestion(.tileWorkspaceAsGrid, reason: "将三个窗口按网格平铺"))
             } else if isTall {
                 suggestions.append(
-                    .suggestion(.rowsWorkspace, reason: "Three stacked rows"))
+                    .suggestion(.rowsWorkspace, reason: "从上到下分成三行"))
                 suggestions.append(
-                    .suggestion(.tileWorkspaceAsGrid, reason: "Tile three windows in a grid"))
+                    .suggestion(.tileWorkspaceAsGrid, reason: "将三个窗口按网格平铺"))
             } else {
                 suggestions.append(
-                    .suggestion(.tileWorkspaceAsGrid, reason: "Tile three windows in a 2×2 grid"))
+                    .suggestion(.tileWorkspaceAsGrid, reason: "将三个窗口排成 2×2 网格"))
                 suggestions.append(
-                    .suggestion(.columnsWorkspace, reason: "Three side-by-side columns"))
+                    .suggestion(.columnsWorkspace, reason: "并排分成三列"))
             }
         default:
             suggestions.append(
                 .suggestion(
                     .tileWorkspaceAsGrid,
-                    reason: "Tile all \(count) windows in a grid"))
+                    reason: "将全部 \(count) 个窗口按网格平铺"))
             suggestions.append(
                 .suggestion(
                     .cascadeWorkspace,
-                    reason: "Cascade \(count) windows with offset"))
+                    reason: "将 \(count) 个窗口错开层叠"))
             if count == 4 && isWide {
                 suggestions.append(
-                    .suggestion(.columnsWorkspace, reason: "Four equal columns"))
+                    .suggestion(.columnsWorkspace, reason: "分成等宽的四列"))
             }
         }
 
@@ -613,7 +613,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
     /// responsive instead of silently swapping text.
     private func updateTargetLabel(animated: Bool = true) {
         guard !targetSessionWindows.isEmpty else {
-            targetLabel.stringValue = "◌  No tracked windows in this workspace"
+            targetLabel.stringValue = "◌  当前工作间没有可管理的窗口"
             targetLabel.textColor = NSColor.white.withAlphaComponent(0.35)
             targetLabel.alphaValue = 1.0
             return
@@ -717,7 +717,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
             return makeCommandCell(
                 command: command,
                 subtitleOverride: reason,
-                badgeText: "SUGGEST",
+                badgeText: "推荐",
                 badgeIsAccent: true)
         case .command(let command):
             return makeCommandCell(
@@ -865,7 +865,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         cellView.addSubview(nameLabel)
 
-        let title = win.currentTitle.isEmpty ? "Untitled window" : win.currentTitle
+        let title = win.currentTitle.isEmpty ? "未命名窗口" : win.currentTitle
         let subtitleLabel = NSTextField(labelWithString: title)
         subtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
         subtitleLabel.textColor = NSColor.white.withAlphaComponent(0.55)
@@ -880,7 +880,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
         badge.translatesAutoresizingMaskIntoConstraints = false
         cellView.addSubview(badge)
 
-        let badgeLabel = NSTextField(labelWithString: "FOCUS")
+        let badgeLabel = NSTextField(labelWithString: "聚焦")
         badgeLabel.font = .systemFont(ofSize: 9, weight: .semibold)
         badgeLabel.textColor = NSColor.white.withAlphaComponent(0.7)
         badgeLabel.alignment = .center
@@ -937,7 +937,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
         cellView.addSubview(nameLabel)
 
         let subtitleLabel = NSTextField(
-            labelWithString: "\(expression)   •   press ⏎ to copy")
+            labelWithString: "\(expression)   •   按 ⏎ 复制")
         subtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
         subtitleLabel.textColor = NSColor.white.withAlphaComponent(0.55)
         subtitleLabel.lineBreakMode = .byTruncatingTail
@@ -952,7 +952,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
         badge.translatesAutoresizingMaskIntoConstraints = false
         cellView.addSubview(badge)
 
-        let badgeLabel = NSTextField(labelWithString: "COPY")
+        let badgeLabel = NSTextField(labelWithString: "复制")
         badgeLabel.font = .systemFont(ofSize: 9, weight: .semibold)
         badgeLabel.textColor = NSColor.controlAccentColor
         badgeLabel.alignment = .center
@@ -992,23 +992,23 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
 
     private func categoryBadge(for command: LayoutCommand) -> String {
         switch command {
-        case .leftHalf, .rightHalf, .topHalf, .bottomHalf: return "HALF"
+        case .leftHalf, .rightHalf, .topHalf, .bottomHalf: return "二等分"
         case .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter:
-            return "QUARTER"
-        case .leftThird, .centerThird, .rightThird: return "THIRD"
+            return "四等分"
+        case .leftThird, .centerThird, .rightThird: return "三等分"
         case .leftTwoThirds, .rightTwoThirds: return "2 / 3"
-        case .maximize, .almostMaximize, .center: return "FULL"
-        case .restorePrevious: return "UNDO"
-        case .nextDisplay, .previousDisplay: return "DISPLAY"
+        case .maximize, .almostMaximize, .center: return "最大化"
+        case .restorePrevious: return "撤销"
+        case .nextDisplay, .previousDisplay: return "显示器"
         case .tileWorkspaceAsGrid, .cascadeWorkspace, .columnsWorkspace, .rowsWorkspace:
-            return "WORKSPACE"
+            return "工作间"
         case .moveWindowForwardInWorkspace, .moveWindowBackwardInWorkspace,
             .bringWindowToFrontInWorkspace, .sendWindowToBackInWorkspace:
-            return "REORDER"
+            return "排序"
         case .focusNextWindowInWorkspace, .focusPreviousWindowInWorkspace:
-            return "FOCUS"
+            return "聚焦"
         case .showHelp:
-            return "HELP"
+            return "帮助"
         }
     }
 }

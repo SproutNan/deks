@@ -6,11 +6,11 @@ enum UninstallManager {
     static func confirmAndUninstall() {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Delete Deks?"
+        alert.messageText = "删除 Deks？"
         alert.informativeText =
-            "This will remove Deks from Applications, clear its local data, and reset Accessibility permission for Deks."
-        alert.addButton(withTitle: "Delete Deks")
-        alert.addButton(withTitle: "Cancel")
+            "将从「应用程序」中移除 Deks，清除本地数据，并重置 Deks 的辅助功能权限。"
+        alert.addButton(withTitle: "删除 Deks")
+        alert.addButton(withTitle: "取消")
 
         let response = alert.runModal()
         guard response == .alertFirstButtonReturn else { return }

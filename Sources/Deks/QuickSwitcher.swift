@@ -35,11 +35,11 @@ class QuickSwitcher: NSWindowController, NSTextFieldDelegate, NSTableViewDataSou
     private var keyEventMonitor: Any?
     private var flagsEventMonitor: Any?
 
-    private static let holdTitle = "Hold ⌥  •  Tab to cycle"
-    private static let typingTitle = "Switch Workspace"
+    private static let holdTitle = "按住 ⌥，轻按 Tab 切换"
+    private static let typingTitle = "切换工作间"
     private static let holdHintText =
-        "Tab cycle   ⇧Tab back   Release ⌥ to switch   ⎋ Cancel"
-    private static let typingHintText = "↑↓ Navigate   ⏎ Switch   ⎋ Close"
+        "Tab 下一个   ⇧Tab 上一个   松开 ⌥ 切换   ⎋ 取消"
+    private static let typingHintText = "↑↓ 选择   ⏎ 切换   ⎋ 关闭"
 
     init() {
         let panel = NSPanel(
@@ -80,7 +80,7 @@ class QuickSwitcher: NSWindowController, NSTextFieldDelegate, NSTableViewDataSou
 
         // Search field with custom styling
         searchField.font = .systemFont(ofSize: 20, weight: .regular)
-        searchField.placeholderString = "Type to filter..."
+        searchField.placeholderString = "输入关键词筛选…"
         searchField.delegate = self
         searchField.isBordered = false
         searchField.drawsBackground = false
@@ -316,7 +316,7 @@ class QuickSwitcher: NSWindowController, NSTextFieldDelegate, NSTableViewDataSou
         if query.isEmpty {
             filteredWorkspaces = allWorkspaces
         } else {
-            filteredWorkspaces = allWorkspaces.filter { $0.name.lowercased().contains(query) }
+            filteredWorkspaces = allWorkspaces.filter { $0.displayName.lowercased().contains(query) }
         }
         resultsTable.reloadData()
         if !filteredWorkspaces.isEmpty {
@@ -390,7 +390,7 @@ class QuickSwitcher: NSWindowController, NSTextFieldDelegate, NSTableViewDataSou
         cellView.addSubview(dot)
 
         // Workspace name
-        let nameLabel = NSTextField(labelWithString: ws.name)
+        let nameLabel = NSTextField(labelWithString: ws.displayName)
         nameLabel.font = .systemFont(ofSize: 15, weight: isActive ? .bold : .medium)
         nameLabel.textColor = .white
         nameLabel.lineBreakMode = .byTruncatingTail
@@ -401,7 +401,7 @@ class QuickSwitcher: NSWindowController, NSTextFieldDelegate, NSTableViewDataSou
         let windowCount = ws.assignedWindows.count
         let subtitle =
             windowCount == 0
-            ? "No windows" : windowCount == 1 ? "1 window" : "\(windowCount) windows"
+            ? "无窗口" : windowCount == 1 ? "1 个窗口" : "\(windowCount) 个窗口"
         let subtitleLabel = NSTextField(labelWithString: subtitle)
         subtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
         subtitleLabel.textColor = NSColor.white.withAlphaComponent(0.5)

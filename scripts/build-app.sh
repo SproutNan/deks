@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 # Change to exactly the root directory of the repository safely
 cd "$(dirname "$0")/.." || exit
@@ -57,6 +58,13 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+    <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
+    <key>CFBundleURLTypes</key>
+    <array><dict>
+        <key>CFBundleURLName</key><string>com.neelbansal.deks.workspace</string>
+        <key>CFBundleURLSchemes</key><array><string>deks-workspace</string></array>
+    </dict></array>
     <key>CFBundleExecutable</key>
     <string>Deks</string>
     <key>CFBundleIdentifier</key>
@@ -78,6 +86,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 EOF
 
 echo "🚀 Copying compiled binary into bundle..."
+swiftc -O scripts/Launcher.swift -o "$RESOURCES_DIR/WorkspaceLauncher"
 cp .build/release/Deks "$MACOS_DIR/"
 
 echo "🔏 Signing app bundle with identity: $SIGN_IDENTITY"

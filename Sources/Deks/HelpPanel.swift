@@ -43,7 +43,7 @@ final class HelpPanel: NSWindowController {
         visualEffect.translatesAutoresizingMaskIntoConstraints = false
         panel.contentView = visualEffect
 
-        let title = NSTextField(labelWithString: "Deks · Window Commands")
+        let title = NSTextField(labelWithString: "Deks · 窗口命令")
         title.font = .systemFont(ofSize: 15, weight: .bold)
         title.textColor = .white
         title.alignment = .center
@@ -52,7 +52,7 @@ final class HelpPanel: NSWindowController {
 
         let subtitle = NSTextField(
             labelWithString:
-                "Press ⌃⌥W anywhere to open the palette.\n↑↓ Navigate commands   ⇥ / ⇧⇥ Switch target window   ⏎ Run   ⎋ Close"
+                "随时按 ⌃⌥W 打开命令面板。\n↑↓ 选择命令   ⇥ / ⇧⇥ 切换目标窗口   ⏎ 执行   ⎋ 关闭"
         )
         subtitle.font = .systemFont(ofSize: 11, weight: .regular)
         subtitle.textColor = NSColor.white.withAlphaComponent(0.6)
@@ -76,7 +76,7 @@ final class HelpPanel: NSWindowController {
 
         // Keyboard shortcuts reference — always shown at the top of the help
         // so the user can see how to drive the palette without hunting.
-        let shortcutsHeader = NSTextField(labelWithString: "KEYBOARD SHORTCUTS")
+        let shortcutsHeader = NSTextField(labelWithString: "快捷键")
         shortcutsHeader.font = .systemFont(ofSize: 10, weight: .semibold)
         shortcutsHeader.textColor = NSColor.white.withAlphaComponent(0.45)
         contentStack.addArrangedSubview(shortcutsHeader)
@@ -205,13 +205,13 @@ final class HelpPanel: NSWindowController {
 
     private func keyboardShortcuts() -> [Shortcut] {
         return [
-            Shortcut(keys: "⌃⌥W", description: "Open the command palette"),
-            Shortcut(keys: "↑ ↓", description: "Move up / down through the command list"),
-            Shortcut(keys: "⇥", description: "Switch to next window in active workspace"),
-            Shortcut(keys: "⇧⇥", description: "Switch to previous window in active workspace"),
-            Shortcut(keys: "⏎", description: "Run the selected command on the target window"),
-            Shortcut(keys: "⎋", description: "Close the palette without running anything"),
-            Shortcut(keys: "Type", description: "Fuzzy-filter commands by name"),
+            Shortcut(keys: "⌃⌥W", description: "打开命令面板"),
+            Shortcut(keys: "↑ ↓", description: "上下选择命令"),
+            Shortcut(keys: "⇥", description: "切换到当前工作间的下一个窗口"),
+            Shortcut(keys: "⇧⇥", description: "切换到当前工作间的上一个窗口"),
+            Shortcut(keys: "⏎", description: "对目标窗口执行所选命令"),
+            Shortcut(keys: "⎋", description: "关闭面板并取消操作"),
+            Shortcut(keys: "输入文字", description: "按名称模糊搜索命令"),
         ]
     }
 
@@ -273,33 +273,33 @@ final class HelpPanel: NSWindowController {
     private func groupedCommands() -> [Group] {
         return [
             Group(
-                title: "HALVES",
+                title: "二等分",
                 commands: [.leftHalf, .rightHalf, .topHalf, .bottomHalf]),
             Group(
-                title: "QUARTERS",
+                title: "四等分",
                 commands: [
                     .topLeftQuarter, .topRightQuarter, .bottomLeftQuarter, .bottomRightQuarter,
                 ]),
             Group(
-                title: "THIRDS",
+                title: "三等分",
                 commands: [
                     .leftThird, .centerThird, .rightThird, .leftTwoThirds, .rightTwoThirds,
                 ]),
             Group(
-                title: "FULL",
+                title: "最大化与居中",
                 commands: [.maximize, .almostMaximize, .center]),
-            Group(title: "UNDO", commands: [.restorePrevious]),
-            Group(title: "DISPLAY", commands: [.nextDisplay, .previousDisplay]),
+            Group(title: "撤销", commands: [.restorePrevious]),
+            Group(title: "显示器", commands: [.nextDisplay, .previousDisplay]),
             Group(
-                title: "FOCUS",
+                title: "切换焦点",
                 commands: [.focusNextWindowInWorkspace, .focusPreviousWindowInWorkspace]),
             Group(
-                title: "WORKSPACE LAYOUT",
+                title: "工作间布局",
                 commands: [
                     .tileWorkspaceAsGrid, .cascadeWorkspace, .columnsWorkspace, .rowsWorkspace,
                 ]),
             Group(
-                title: "REORDER IN WORKSPACE",
+                title: "工作间内的窗口顺序",
                 commands: [
                     .moveWindowForwardInWorkspace, .moveWindowBackwardInWorkspace,
                     .bringWindowToFrontInWorkspace, .sendWindowToBackInWorkspace,

@@ -24,6 +24,27 @@ struct DeksApp {
 
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
+    private var pendingDockID: UUID?
+    private var readyForDock = false
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let id = urls.compactMap(DockLauncher.parse).last else { return }
+        if readyForDock { selectDockWorkspace(id) }
+        else { pendingDockID = id }
+    }
+
+    private func selectDockWorkspace(_ id: UUID) {
+        let manager = WorkspaceManager.shared
+        guard let target = DockLauncher.target(id, active: manager.activeWorkspaceId,
+            previous: manager.previousWorkspaceId, available: Set(manager.workspaces.map(\.id))) else {
+            let alert = NSAlert()
+            alert.messageText = "工作间已不存在，请从程序坞移除此图标。"
+            alert.runModal()
+            return
+        }
+        manager.switchTo(workspaceId: target, force: true, source: "dock")
+    }
+
     private var didSetupApp = false
     private var permissionPollTimer: Timer?
     private var didRequestPermissionPromptThisLaunch = false
@@ -143,7 +164,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupApp() {
         if WorkspaceManager.shared.workspaces.isEmpty {
-            let defaultWs = WorkspaceManager.shared.createWorkspace(name: "Default", color: .blue)
+            let defaultWs = WorkspaceManager.shared.createWorkspace(name: "默认工作间", color: .blue)
             WorkspaceManager.shared.activeWorkspaceId = defaultWs.id
             TelemetryManager.shared.record(event: "default_workspace_created")
         } else {
@@ -168,6 +189,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
             // Discover first, then rebalance visibility without reassigning everything to active.
             WindowTracker.shared.synchronizeSession(workspaces: WorkspaceManager.shared.workspaces)
+            readyForDock = true
+            if let id = pendingDockID {
+                pendingDockID = nil
+                selectDockWorkspace(id)
+            }
             WorkspaceManager.shared.startStartupRebalance()
 
             let windows = WindowTracker.shared.discoverWindows()
@@ -182,10 +208,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             let alert = NSAlert()
             alert.alertStyle = .informational
-            alert.messageText = "Setup complete"
+            alert.messageText = "设置完成"
             alert.informativeText =
-                "Now open the Deks menu bar popup and quickly reorganize your windows into the right workspaces. This makes switching behavior predictable from the start."
-            alert.addButton(withTitle: "Got it")
+                "点击菜单栏中的 Deks，打开「设置」→「工作间」，即可分配窗口或将工作间添加到程序坞。"
+            alert.addButton(withTitle: "知道了")
 
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
@@ -225,7 +251,7 @@ final class PermissionOnboardingWindowController: NSWindowController, NSWindowDe
             defer: false
         )
         window.center()
-        window.title = "Finish Deks Setup"
+        window.title = "完成 Deks 设置"
         window.isReleasedWhenClosed = false
         window.level = .normal
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -242,7 +268,7 @@ final class PermissionOnboardingWindowController: NSWindowController, NSWindowDe
     private func configureUI() {
         guard let contentView = window?.contentView else { return }
 
-        let titleLabel = NSTextField(labelWithString: "Accessibility Permission Required")
+        let titleLabel = NSTextField(labelWithString: "需要辅助功能权限")
         titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
 
         statusTitleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
@@ -257,29 +283,29 @@ final class PermissionOnboardingWindowController: NSWindowController, NSWindowDe
         contextLabel.textColor = .tertiaryLabelColor
         contextLabel.lineBreakMode = .byTruncatingMiddle
 
-        let stepOne = NSTextField(labelWithString: "1. Click Request Permission")
-        let stepTwo = NSTextField(labelWithString: "2. Turn on Deks in Accessibility settings")
-        let stepThree = NSTextField(labelWithString: "3. Return and click Check Again")
+        let stepOne = NSTextField(labelWithString: "1. 点击「请求权限」")
+        let stepTwo = NSTextField(labelWithString: "2. 在「辅助功能」设置中开启 Deks")
+        let stepThree = NSTextField(labelWithString: "3. 返回这里，点击「重新检查」")
         [stepOne, stepTwo, stepThree].forEach {
             $0.font = .systemFont(ofSize: 12, weight: .medium)
             $0.textColor = .secondaryLabelColor
         }
 
         let requestButton = NSButton(
-            title: "Request Permission", target: self, action: #selector(requestPermissionPressed))
+            title: "请求权限", target: self, action: #selector(requestPermissionPressed))
         requestButton.keyEquivalent = "\r"
 
         let openButton = NSButton(
-            title: "Open Accessibility Settings", target: self,
+            title: "打开辅助功能设置", target: self,
             action: #selector(openSettingsPressed))
 
         let checkButton = NSButton(
-            title: "Check Again", target: self, action: #selector(checkAgainPressed))
+            title: "重新检查", target: self, action: #selector(checkAgainPressed))
         let relaunchButton = NSButton(
-            title: "Relaunch Deks", target: self, action: #selector(relaunchPressed))
+            title: "重新启动 Deks", target: self, action: #selector(relaunchPressed))
         let deleteButton = NSButton(
-            title: "Delete Deks", target: self, action: #selector(deletePressed))
-        let quitButton = NSButton(title: "Quit", target: self, action: #selector(quitPressed))
+            title: "删除 Deks", target: self, action: #selector(deletePressed))
+        let quitButton = NSButton(title: "退出", target: self, action: #selector(quitPressed))
 
         let buttonStack = NSStackView(views: [
             requestButton, openButton, checkButton, relaunchButton, deleteButton, quitButton,
@@ -314,7 +340,7 @@ final class PermissionOnboardingWindowController: NSWindowController, NSWindowDe
     }
 
     func updateContext(bundlePath: String) {
-        contextLabel.stringValue = "Current app path: \(bundlePath)"
+        contextLabel.stringValue = "当前应用路径：\(bundlePath)"
     }
 
     func closeWindow() {

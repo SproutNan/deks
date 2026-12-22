@@ -503,7 +503,15 @@ class WorkspaceManager {
         guard let wsIndex = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
         let workspace = workspaces[wsIndex]
 
-        if !workspace.assignedWindows.isEmpty {
+        startupRebalanceTask?.cancel()
+        startupRebalanceInProgress = false
+        if workspace.assignedWindows.isEmpty {
+            // Hide only windows belonging to other groups, leaving untracked windows alone.
+            let ids = Set(workspaces.flatMap { $0.assignedWindows }.filter { !$0.isPinned }.map(\.id))
+            for win in WindowTracker.shared.sessionWindows.values where ids.contains(win.id) {
+                WindowTracker.shared.hideSessionWindow(win)
+            }
+        } else {
             applyWorkspaceVisibility(workspace: workspace, focusTopWindow: true)
         }
 
@@ -655,7 +663,8 @@ class WorkspaceManager {
         guard let wsIndex = workspaces.firstIndex(where: { $0.id == id }) else { return }
 
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalName = trimmed.isEmpty ? "Untitled Workspace" : trimmed
+        if workspaces[wsIndex].displayName == trimmed { return }
+        let finalName = trimmed.isEmpty ? "未命名工作间" : trimmed
         guard workspaces[wsIndex].name != finalName else { return }
 
         workspaces[wsIndex].name = finalName
@@ -1222,7 +1231,7 @@ class WorkspaceManager {
         HotkeyManager.shared.registerGlobalCallback(hotkey: controlShiftN) {
             let count = WorkspaceManager.shared.workspaces.count
             let ws = WorkspaceManager.shared.createWorkspace(
-                name: "Workspace \(count + 1)",
+                name: "工作间 \(count + 1)",
                 color: .purple
             )
             WorkspaceManager.shared.switchTo(

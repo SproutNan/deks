@@ -4,6 +4,7 @@ import Foundation
 struct Workspace: Codable, Identifiable {
     let id: UUID
     var name: String
+    var displayName: String { name == "Default" ? "默认工作间" : name }
     var color: WorkspaceColor
     var hotkey: HotkeyCombo?
     var assignedWindows: [WindowRef]
@@ -13,6 +14,19 @@ struct Workspace: Codable, Identifiable {
 
 enum WorkspaceColor: String, Codable {
     case green, purple, coral, blue, amber, pink, red, mint
+
+    var displayName: String {
+        switch self {
+        case .green: return "绿色"
+        case .purple: return "紫色"
+        case .coral: return "珊瑚色"
+        case .blue: return "蓝色"
+        case .amber: return "琥珀色"
+        case .pink: return "粉色"
+        case .red: return "红色"
+        case .mint: return "薄荷绿"
+        }
+    }
 }
 
 struct WindowRef: Codable, Identifiable {

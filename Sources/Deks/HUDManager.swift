@@ -23,7 +23,7 @@ class HUDManager {
         let maxPanelWidth = min(420, screenWidth * 0.45)
         let maxLabelWidth = max(160, maxPanelWidth - (horizontalPadding * 2))
 
-        let textRect = (workspace.name as NSString).boundingRect(
+        let textRect = (workspace.displayName as NSString).boundingRect(
             with: NSSize(width: maxLabelWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: labelFont]
@@ -49,7 +49,7 @@ class HUDManager {
         image.unlockFocus()
         dot.image = image
 
-        let label = NSTextField(labelWithString: workspace.name)
+        let label = NSTextField(labelWithString: workspace.displayName)
         label.font = labelFont
         label.textColor = .white
         label.alignment = .center
@@ -83,7 +83,7 @@ class HUDManager {
         icon.contentTintColor = enabled ? .systemGreen : .systemRed
         icon.translatesAutoresizingMaskIntoConstraints = false
 
-        let label = NSTextField(labelWithString: enabled ? "Deks Enabled" : "Deks Disabled")
+        let label = NSTextField(labelWithString: enabled ? "Deks 已启用" : "Deks 已停用")
         label.font = .systemFont(ofSize: 18, weight: .semibold)
         label.textColor = .white
         label.alignment = .center
