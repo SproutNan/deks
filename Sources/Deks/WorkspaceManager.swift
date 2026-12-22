@@ -890,6 +890,7 @@ class WorkspaceManager {
             )
         }
         
+        MenuBarManager.shared.updateTitle()
         // Show HUD feedback
         HUDManager.shared.showToggleFeedback(enabled: isDeksEnabled)
     }

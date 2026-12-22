@@ -9,6 +9,7 @@ class MenuBarManager: NSObject {
     private let maxMenuBarTitleCharacters = 18
     private let maxWorkspaceSubtitleApps = 3
 
+    private let badges = DisplayBadges()
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var escapeKeyMonitor: Any?
@@ -178,7 +179,7 @@ class MenuBarManager: NSObject {
             button.image = image
         }
 
-        button.title = " " + compactTitle
+        button.title = badges.refresh() ? "" : " " + compactTitle
         button.imagePosition = .imageLeft
         button.toolTip = "工作间：\(title)\n\(WindowTracker.shared.telemetrySummary())"
 

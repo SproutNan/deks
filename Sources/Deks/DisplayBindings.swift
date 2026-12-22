@@ -20,12 +20,16 @@ final class DisplayBindings: NSObject {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
+    static func identity(_ screen: NSScreen) -> (key: String, id: CGDirectDisplayID)? {
+        guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return (CFUUIDCreateString(nil, uuid) as String, id)
+    }
+
     private func refresh() {
         let height = NSScreen.screens.first?.frame.height ?? 0
         screens = NSScreen.screens.compactMap { screen -> DisplayPlan.Screen? in
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32,
-                  let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
-            let key = CFUUIDCreateString(nil, uuid) as String
+            guard let (key, id) = Self.identity(screen) else { return nil }
             let v = screen.visibleFrame
             let usable = CGRect(x: v.minX, y: height - v.maxY, width: v.width, height: v.height)
             return .init(id: key, name: screen.localizedName, builtIn: CGDisplayIsBuiltin(id) != 0,
@@ -181,11 +185,20 @@ final class DisplaySettings: NSView {
                 control.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -18)
             ])
         }
+        let badges = NSButton(checkboxWithTitle: "连接多块显示器时，在各屏菜单栏下方显示工作间名称",
+                              target: self, action: #selector(toggleBadges(_:)))
+        badges.state = DisplayBadges.enabled ? .on : .off
+        rows.addArrangedSubview(badges)
         let note = NSTextField(wrappingLabelWithString: "选择后立即保存，重新连接时按显示器 ID 恢复。多块屏幕选择同一工作间时，可将不同窗口拖到各屏。\n点击程序坞中的应用，会前往它所在的工作间。已在外接屏显示的窗口会直接获得焦点。")
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: 12)
         rows.addArrangedSubview(note)
         note.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+    }
+
+    @objc private func toggleBadges(_ sender: NSButton) {
+        DisplayBadges.enabled = sender.state == .on
+        MenuBarManager.shared.updateTitle()
     }
 
     @objc private func selectScreen(_ sender: NSPopUpButton) {
