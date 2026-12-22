@@ -358,6 +358,17 @@ class WorkspaceManager {
     private func applyWorkspaceVisibility(workspace: Workspace, focusTopWindow: Bool) {
         hideBackgroundWindows(active: workspace.id)
         let visibleIDs = visibleWindowIDs(active: workspace.id)
+        let plan = displayPlan(workspace.id)
+        // Do not activate or raise other screens when the laptop changes groups.
+        for other in workspaces where other.id != workspace.id && plan.shown.contains(other.id) {
+            for ref in other.assignedWindows where !ref.isPinned {
+                guard let window = WindowTracker.shared.sessionWindows[ref.id] else { continue }
+                if restoringDisplays || !lastShown.contains(other.id) {
+                    _ = WindowTracker.shared.showSessionWindow(window)
+                }
+                place(window, owner: other.id, plan: plan)
+            }
+        }
 
         // 2. Unminimize every window in this workspace in a tight batch, no
         // spacing — we rebuild z-order explicitly in steps 3 & 4, so we don't
@@ -366,10 +377,12 @@ class WorkspaceManager {
         for id in visibleIDs {
             if let sessionWin = WindowTracker.shared.sessionWindows[id] {
                 _ = WindowTracker.shared.showSessionWindow(sessionWin)
+                if !isWindowPinned(id) { place(sessionWin, owner: workspace.id, plan: plan) }
                 sessionWindowsInOrder.append(sessionWin)
             }
         }
 
+        lastShown = plan.shown
         // 3. Rebuild INTRA-app z-order: raise each window back-to-front via
         // kAXRaise so that within each owning application's window stack,
         // our stored front-most window actually sits on top.
@@ -400,7 +413,7 @@ class WorkspaceManager {
                 appsFrontToBack.append(sessionWin.pid)
             }
         }
-        for pid in appsFrontToBack.reversed() {
+        for pid in appsFrontToBack.reversed() where focusTopWindow {
             guard let app = NSRunningApplication(processIdentifier: pid) else { continue }
             if #available(macOS 14.0, *) {
                 app.activate()
@@ -457,7 +470,7 @@ class WorkspaceManager {
 
     private func menuBarRefreshIfNeeded() {
         MenuBarManager.shared.updateTitle()
-        if ConfigPanelController.shared.window?.isVisible == true {
+        if ConfigPanelController.isInitialized && ConfigPanelController.shared.window?.isVisible == true {
             ConfigPanelController.shared.reload()
         }
     }
@@ -495,7 +508,7 @@ class WorkspaceManager {
         startupRebalanceTask?.cancel()
         startupRebalanceInProgress = false
         if activeWorkspaceId != workspaceId {
-            temporary.leave()
+            requestSerial &+= 1
             pendingBundle = nil
         }
         WindowSwitchPanel.shared.cancel()
@@ -608,15 +621,12 @@ class WorkspaceManager {
             fallbackRef: fallbackRef
         )
 
-        temporary.remove(session.id)
         let targetId = workspaces[index].id
         saveWorkspaces()
 
         // If the window isn't in the active workspace anymore, hide it so the
         // user immediately sees it leave the current screen.
-        if targetId != activeWorkspaceId && !isWindowPinned(session.id) {
-            _ = WindowTracker.shared.hideSessionWindow(session)
-        }
+        refreshVisibility(for: session.id)
 
         TelemetryManager.shared.record(
             event: "window_sent_to_workspace",
@@ -635,19 +645,17 @@ class WorkspaceManager {
     /// assignment. Called from settings after a drag-drop so the user sees the
     /// window immediately hide or show to match the pending edit.
     func refreshVisibility(for windowID: UUID) {
-        temporary.remove(windowID)
         guard let sessionWin = WindowTracker.shared.sessionWindows[windowID] else { return }
 
-        let belongsToActive = WorkspaceMutations.isWindowAssignedToActive(
-            windowID: windowID,
-            activeId: activeWorkspaceId,
-            workspaces: workspaces
-        )
-        let unassigned = WorkspaceMutations.owningWorkspaceIndex(of: windowID, in: workspaces) == nil
-        if unassigned || belongsToActive || isWindowPinned(windowID) || !isDeksEnabled {
-            _ = WindowTracker.shared.showSessionWindow(sessionWin)
-        } else {
+        guard let active = activeWorkspaceId, isDeksEnabled else { return }
+        let plan = displayPlan(active)
+        if plan.background(workspaces).contains(windowID) {
             _ = WindowTracker.shared.hideSessionWindow(sessionWin)
+        } else {
+            _ = WindowTracker.shared.showSessionWindow(sessionWin)
+            if let owner = owner(of: windowID), !isWindowPinned(windowID) {
+                place(sessionWin, owner: owner, plan: plan)
+            }
         }
     }
 
@@ -674,6 +682,7 @@ class WorkspaceManager {
 
         let wasActive = (activeWorkspaceId == id)
         workspaces.remove(at: wsIndex)
+        DisplayBindings.shared.forget(id)
 
         if wasActive {
             activeWorkspaceId = workspaces.first?.id
@@ -684,7 +693,7 @@ class WorkspaceManager {
         }
 
         saveWorkspaces()
-        MenuBarManager.shared.updateTitle()
+        displaysChanged()
         return true
     }
 
@@ -741,7 +750,7 @@ class WorkspaceManager {
         if removedCount > 0 {
             saveWorkspaces()
             MenuBarManager.shared.updateTitle()
-            if ConfigPanelController.shared.window?.isVisible == true {
+            if ConfigPanelController.isInitialized && ConfigPanelController.shared.window?.isVisible == true {
                 ConfigPanelController.shared.reload()
             }
         }
@@ -790,7 +799,9 @@ class WorkspaceManager {
             Task { @MainActor in
                 guard let self, self.isDeksEnabled else { return }
                 self.autoAssignNewWindows()
-                self.temporary.retain(Set(WindowTracker.shared.sessionWindows.keys))
+                if self.autoAssignerTickCount == 0 && !self.manualOrganizationMode {
+                    self.maintainPlacement()
+                }
                 if WorkspacePolicy.isolation, let active = self.activeWorkspaceId {
                     self.hideBackgroundWindows(active: active, periodic: true)
                 }
@@ -819,7 +830,7 @@ class WorkspaceManager {
     }
 
     func toggleDeksEnabled() {
-        temporary.leave()
+        requestSerial &+= 1
         pendingBundle = nil
         isDeksEnabled.toggle()
         WindowSwitchPanel.shared.configure()
@@ -827,6 +838,7 @@ class WorkspaceManager {
         startupRebalanceInProgress = false
         
         if isDeksEnabled {
+            displaysChanged()
             // Re-enable: restart the auto-assigner
             startAutoAssigner()
             TelemetryManager.shared.record(
@@ -889,6 +901,7 @@ class WorkspaceManager {
         }
 
         let allSessions = WindowTracker.shared.sessionWindows.values
+        let plan = displayPlan(activeId)
         var assignedIds = Set<UUID>()
         for ws in workspaces {
             for ref in ws.assignedWindows {
@@ -916,7 +929,8 @@ class WorkspaceManager {
                 ]
                 if !excludedBundles.contains(bundle) {
                     let ref = makeWindowRef(from: session)
-                    if let idx = workspaces.firstIndex(where: { $0.id == activeId }) {
+                    let destination = screenWorkspace(session, plan: plan) ?? activeId
+                    if let idx = workspaces.firstIndex(where: { $0.id == destination }) {
                         workspaces[idx].assignedWindows.append(ref)
                         modified = true
                     }
@@ -955,85 +969,158 @@ class WorkspaceManager {
         }
     }
 
-    private var temporary = TemporaryWindows()
     private var pendingBundle: String?
     private var requestSerial = 0
+    private var lastShown = Set<UUID>()
+    private var restoringDisplays = false
 
-    func isBorrowed(_ id: UUID) -> Bool { temporary.ids.contains(id) }
+    private func displayPlan(_ active: UUID) -> DisplayPlan {
+        DisplayBindings.shared.plan(active: active, groups: workspaces)
+    }
+
+    func isShown(_ id: UUID) -> Bool {
+        guard let active = activeWorkspaceId else { return false }
+        return displayPlan(active).shown.contains(id)
+    }
+
+    func fixedNames(for id: UUID) -> String {
+        guard let active = activeWorkspaceId else { return "" }
+        let plan = displayPlan(active)
+        return plan.screens.filter { plan.fixed[$0.id] == id }.map(\.name).joined(separator: "、")
+    }
+
+    private func owner(of id: UUID) -> UUID? {
+        workspaces.first { ws in ws.assignedWindows.contains { $0.id == id } }?.id
+    }
+
+    var focusedWorkspaceId: UUID? {
+        if let win = WindowTracker.shared.getFrontmostSessionWindow(), !isWindowPinned(win.id),
+           let group = owner(of: win.id), isShown(group) { return group }
+        return activeWorkspaceId
+    }
 
     func visibleWindowIDs(active: UUID) -> [UUID] {
-        temporary.visible(workspaces, active: active)
+        WorkspacePolicy.visibleIDs(workspaces, active: active)
+    }
+
+    func allShownWindowIDs(active: UUID) -> [UUID] {
+        let shown = displayPlan(active).shown
+        return workspaces.flatMap { ws in
+            ws.assignedWindows.filter { shown.contains(ws.id) || $0.isPinned }.map(\.id)
+        }
+    }
+
+    func displaysChanged() {
+        requestSerial &+= 1
+        pendingBundle = nil
+        WindowSwitchPanel.shared.cancel()
+        if let active = activeWorkspaceId, let ws = workspaces.first(where: { $0.id == active }),
+           isDeksEnabled, AXIsProcessTrusted() {
+            WindowTracker.shared.synchronizeSession(workspaces: workspaces)
+            restoringDisplays = true
+            applyWorkspaceVisibility(workspace: ws, focusTopWindow: false)
+            restoringDisplays = false
+        }
+        menuBarRefreshIfNeeded()
+    }
+
+    private func screenWorkspace(_ session: WindowTracker.SessionWindow, plan: DisplayPlan) -> UUID? {
+        guard !plan.fixed.isEmpty, !session.wholeApp,
+              let frame = WindowLayoutManager.shared.currentFrame(of: session.axElement),
+              let display = plan.screen(for: frame) else { return nil }
+        return plan.workspace(on: display)
+    }
+
+    private func place(_ session: WindowTracker.SessionWindow, owner: UUID, plan: DisplayPlan) {
+        guard !plan.fixed.isEmpty, !session.wholeApp else { return }
+        let store = DisplayBindings.shared
+        let preferred = (restoringDisplays || lastShown.isEmpty) ? store.preferred(session.id) : nil
+        let layout = WindowLayoutManager.shared
+        guard let frame = layout.currentFrame(of: session.axElement), frame.width > 0, frame.height > 0,
+              let destination = plan.destination(for: owner, frame: frame, preferred: preferred) else { return }
+        if plan.screen(for: frame)?.id == destination.id {
+            store.remember(session.id, screen: destination.id)
+            return
+        }
+        var full: CFTypeRef?
+        if AXUIElementCopyAttributeValue(session.axElement, "AXFullScreen" as CFString, &full) == .success,
+           full as? Bool == true { return }
+        layout.setFrame(plan.movedFrame(frame, to: destination), for: session.axElement)
+        store.remember(session.id, screen: destination.id)
+    }
+
+    private func maintainPlacement() {
+        guard let active = activeWorkspaceId, NSEvent.pressedMouseButtons == 0 else { return }
+        let plan = displayPlan(active)
+        guard !plan.fixed.isEmpty else { return }
+        for ws in workspaces where plan.shown.contains(ws.id) {
+            for ref in ws.assignedWindows where !ref.isPinned {
+                guard let win = WindowTracker.shared.sessionWindows[ref.id], !win.wholeApp else { continue }
+                var minimized: CFTypeRef?
+                if AXUIElementCopyAttributeValue(win.axElement, kAXMinimizedAttribute as CFString,
+                    &minimized) == .success, minimized as? Bool == false {
+                    place(win, owner: ws.id, plan: plan)
+                }
+            }
+        }
     }
 
     func dockRequested(bundle: String) {
-        guard isDeksEnabled, let active = activeWorkspaceId else { return }
-        let tracker = WindowTracker.shared
-        let background = WorkspacePolicy.backgroundIDs(workspaces, active: active)
-        guard background.contains(where: { tracker.sessionWindows[$0]?.bundleID == bundle }) else { return }
+        guard isDeksEnabled, activeWorkspaceId != nil,
+              workspaces.contains(where: { $0.assignedWindows.contains { $0.bundleID == bundle } }) else { return }
         pendingBundle = bundle
         requestSerial &+= 1
-        let serial = requestSerial, generation = temporary.generation
-        // Wait for the Dock to identify the actual window. During that interval
-        // isolation must not immediately minimize the window under the pointer.
+        let serial = requestSerial
         Task { @MainActor in
-            for delay in [120, 220, 360] {
+            defer { if serial == self.requestSerial { self.pendingBundle = nil } }
+            for delay in [90, 160, 260] {
                 try? await Task.sleep(for: .milliseconds(delay))
-                guard serial == self.requestSerial, generation == self.temporary.generation else { return }
-                guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle else { continue }
+                guard serial == self.requestSerial, self.isDeksEnabled, let active = self.activeWorkspaceId else { return }
+                let tracker = WindowTracker.shared
                 let focused = tracker.getFrontmostSessionWindow()
-                if let focused, focused.bundleID == bundle {
-                    self.borrowIfNeeded(focused.id, active: active)
-                    if self.isBorrowed(focused.id) { _ = tracker.showSessionWindow(focused) }
-                    break
-                }
-                if delay == 360 {
-                    let local = self.visibleWindowIDs(active: active)
-                    let others = self.workspaces.sorted { $0.lastActiveAt > $1.lastActiveAt }
-                        .flatMap { $0.assignedWindows.map(\.id) }
-                    if let id = (local + others).first(where: { tracker.sessionWindows[$0]?.bundleID == bundle }),
-                       let session = tracker.sessionWindows[id] {
-                        self.borrowIfNeeded(id, active: active)
-                        _ = tracker.showSessionWindow(session)
-                        _ = tracker.focusAndRaiseSessionWindow(session)
-                    }
-                }
-            }
-            if serial == self.requestSerial { self.pendingBundle = nil }
-        }
-    }
-
-    private func borrowIfNeeded(_ id: UUID, active: UUID) {
-        guard !isBorrowed(id), active == activeWorkspaceId else { return }
-        temporary.borrow(id, from: WorkspacePolicy.backgroundIDs(workspaces, active: active))
-        if isBorrowed(id) {
-            TelemetryManager.shared.record(event: "temporary_window_shown")
-            if ConfigPanelController.isInitialized && ConfigPanelController.shared.window?.isVisible == true {
-                ConfigPanelController.shared.reload()
+                let actual = focused?.bundleID == bundle ? focused?.id : nil
+                if actual == nil && delay != 260 { continue }
+                guard let ref = self.displayPlan(active).dockTarget(bundle: bundle, focused: actual,
+                    groups: self.workspaces, live: Set(tracker.sessionWindows.keys)) else { return }
+                self.focusOwner(of: ref.id)
+                return
             }
         }
     }
 
-    // Only touch known background windows. Never minimize a newly opened
-    // permission sheet or an unclassified window because it lacks an owner.
+    private func focusOwner(of id: UUID) {
+        guard let group = owner(of: id) else { return }
+        if !isShown(group) && !isWindowPinned(id) {
+            switchTo(workspaceId: group, force: true, source: "dock_app")
+        }
+        let tracker = WindowTracker.shared
+        guard let window = tracker.sessionWindows[id] else { return }
+        _ = tracker.showSessionWindow(window)
+        if let active = activeWorkspaceId, !isWindowPinned(id) {
+            place(window, owner: group, plan: displayPlan(active))
+        }
+        if let app = NSRunningApplication(processIdentifier: window.pid) {
+            if app.isHidden { app.unhide() }
+            app.activate(options: [])
+        }
+        _ = tracker.focusAndRaiseSessionWindow(window)
+    }
+
     private func hideBackgroundWindows(active: UUID, periodic: Bool = false) {
         let tracker = WindowTracker.shared
-        // A focused, restored window is the fallback for Dock items that
-        // provide no AXURL. Never infer intent during a workspace transition.
-        let focused = periodic ? tracker.getFrontmostSessionWindow()?.id : nil
-        for id in WorkspacePolicy.backgroundIDs(workspaces, active: active) {
-            guard !isBorrowed(id), let session = tracker.sessionWindows[id],
+        let background = displayPlan(active).background(workspaces)
+        for id in background {
+            guard let session = tracker.sessionWindows[id],
                   !periodic || pendingBundle != session.bundleID else { continue }
             if session.wholeApp {
                 guard let app = NSRunningApplication(processIdentifier: session.pid), !app.isHidden else { continue }
-                if periodic && app.isActive { borrowIfNeeded(id, active: active) }
-                else { _ = tracker.hideSessionWindow(session) }
+                _ = tracker.hideSessionWindow(session)
                 continue
             }
             var minimized: CFTypeRef?
             guard AXUIElementCopyAttributeValue(session.axElement, kAXMinimizedAttribute as CFString,
                 &minimized) == .success, (minimized as? Bool) == false else { continue }
-            if focused == id { borrowIfNeeded(id, active: active) }
-            else { _ = tracker.hideSessionWindow(session) }
+            _ = tracker.hideSessionWindow(session)
         }
     }
 

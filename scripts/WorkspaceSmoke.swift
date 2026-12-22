@@ -18,21 +18,42 @@ struct WorkspaceSmoke {
         precondition(WorkspacePolicy.backgroundIDs(groups, active: a.id) == [second.id])
         precondition(WorkspacePolicy.visibleIDs(groups, active: empty.id) == [shared.id])
         precondition(WorkspacePolicy.backgroundIDs(groups, active: empty.id) == [first.id, second.id])
-        var temporary = TemporaryWindows()
-        let background = WorkspacePolicy.backgroundIDs(groups, active: a.id)
-        for id in [first.id, shared.id, second.id, second.id] {
-            temporary.borrow(id, from: background)
+        func screen(_ id: String, x: CGFloat, builtin: Bool = false) -> DisplayPlan.Screen {
+            let frame = CGRect(x: x, y: builtin ? 0 : -1080, width: 1920, height: 1080)
+            return .init(id: id, name: "HP", builtIn: builtin, frame: frame,
+                         usable: frame.insetBy(dx: 0, dy: 15))
         }
-        precondition(temporary.ids == [second.id])
-        precondition(temporary.visible(groups, active: a.id) == [first.id, shared.id, second.id])
+        let laptop = screen("internal", x: 0, builtin: true)
+        let left = screen("left", x: -1039), right = screen("right", x: 881)
+        let pins = [left.id: a.id, right.id: b.id]
+        let plan = DisplayPlan(screens: [laptop, right, left], bindings: pins, active: empty.id)
+        precondition(plan.shown == [a.id, b.id, empty.id])
+        precondition(plan.background(groups).isEmpty)
+        precondition(plan.workspace(on: left) == a.id && plan.workspace(on: right) == b.id)
+        precondition(plan.destination(for: a.id, frame: laptop.frame) == left)
+        let movedFrame = plan.movedFrame(laptop.usable, to: left)
+        precondition(movedFrame == left.usable && plan.screen(for: movedFrame) == left)
+        let replug = DisplayPlan(screens: [left, laptop, right], bindings: pins, active: empty.id)
+        precondition(replug.fixed == plan.fixed)
+        let unplug = DisplayPlan(screens: [laptop, right], bindings: pins, active: empty.id)
+        precondition(unplug.background(groups) == [first.id])
+        let same = DisplayPlan(screens: [laptop, left, right],
+            bindings: [left.id: a.id, right.id: a.id], active: a.id)
+        precondition(same.shown == [a.id] && same.background(groups) == [second.id])
+        precondition(same.destination(for: a.id, frame: laptop.frame, preferred: right.id) == right)
+        precondition(same.destination(for: a.id, frame: left.frame, preferred: "offline") == left)
+        for screen in same.screens {
+            precondition(same.destination(for: a.id, frame: screen.frame) == screen)
+        }
+        let closed = DisplayPlan(screens: [left, right], bindings: pins, active: empty.id)
+        precondition(closed.workspace(on: left) == empty.id && closed.workspace(on: right) == b.id)
+        let live: Set<UUID> = [first.id, second.id]
+        precondition(unplug.dockTarget(bundle: first.bundleID, focused: first.id,
+            groups: groups, live: live)?.id == first.id)
+        precondition(unplug.dockTarget(bundle: first.bundleID, focused: nil,
+            groups: groups, live: live)?.id == second.id)
+        precondition(plan.dockTarget(bundle: "missing", focused: nil, groups: groups, live: live) == nil)
         precondition(WorkspaceMutations.owningWorkspaceIndex(of: second.id, in: groups) == 1)
-        let generation = temporary.generation
-        temporary.leave()
-        precondition(generation != temporary.generation && temporary.ids.isEmpty)
-        precondition(temporary.visible(groups, active: b.id) == [second.id, shared.id])
-        temporary.borrow(second.id, from: background)
-        temporary.retain([first.id])
-        precondition(temporary.ids.isEmpty)
         let moved = WorkspaceMutations.moveWindowToFront(of: groups, windowID: shared.id,
             targetIndex: 0, fallbackRef: window())
         precondition(moved[0].assignedWindows.first?.isPinned == true)

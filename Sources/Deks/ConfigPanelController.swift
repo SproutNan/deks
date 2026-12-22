@@ -84,6 +84,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     private var workspacesTabView = NSView()
     private var shortcutsTabView = NSView()
     private var preferencesTabView = NSView()
+    private let displayTab = DisplaySettings()
     private var aboutTabView = NSView()
 
     private let dockButton = NSButton(title: "添加到程序坞", target: nil, action: nil)
@@ -247,11 +248,13 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         quitDeksButton.translatesAutoresizingMaskIntoConstraints = false
         headerCard.addSubview(quitDeksButton)
 
-        tabBar.segmentCount = 4
+        tabBar.segmentCount = 5
         tabBar.setLabel("工作间", forSegment: 0)
         tabBar.setLabel("快捷键", forSegment: 1)
         tabBar.setLabel("偏好设置", forSegment: 2)
-        tabBar.setLabel("关于", forSegment: 3)
+        tabBar.setLabel("显示器", forSegment: 3)
+        tabBar.setLabel("关于", forSegment: 4)
+        tabBar.setWidth(90, forSegment: 4)
         tabBar.setWidth(110, forSegment: 0)
         tabBar.setWidth(110, forSegment: 1)
         tabBar.setWidth(110, forSegment: 2)
@@ -442,6 +445,14 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         tabContainer.addSubview(shortcutsTabView)
         tabContainer.addSubview(preferencesTabView)
         tabContainer.addSubview(aboutTabView)
+        displayTab.isHidden = true
+        tabContainer.addSubview(displayTab)
+        NSLayoutConstraint.activate([
+            displayTab.leadingAnchor.constraint(equalTo: tabContainer.leadingAnchor),
+            displayTab.trailingAnchor.constraint(equalTo: tabContainer.trailingAnchor),
+            displayTab.topAnchor.constraint(equalTo: tabContainer.topAnchor),
+            displayTab.bottomAnchor.constraint(equalTo: tabContainer.bottomAnchor)
+        ])
 
         NSLayoutConstraint.activate([
             headerCard.topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
@@ -559,7 +570,9 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         workspacesTabView.isHidden = idx != 0
         shortcutsTabView.isHidden = idx != 1
         preferencesTabView.isHidden = idx != 2
-        aboutTabView.isHidden = idx != 3
+        aboutTabView.isHidden = idx != 4
+        displayTab.isHidden = idx != 3
+        if idx == 3 { displayTab.reload() }
     }
 
     // MARK: Shortcuts tab
@@ -1181,6 +1194,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     }
 
     private func reloadData() {
+        if !displayTab.isHidden { displayTab.reload() }
         reloadSequence += 1
         let currentReload = reloadSequence
 
@@ -1196,7 +1210,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
 
         let prefs = Persistence.loadPreferences()
         statusSubtitle.stringValue = AXIsProcessTrusted()
-            ? "从程序坞唤起其他工作间的窗口，可临时使用到下次切换。"
+            ? "在「显示器」中固定外接屏工作间，点击程序坞中的应用可前往所属工作间。"
             : "尚无辅助功能权限。请在系统设置 → 隐私与安全性 → 辅助功能中允许 Deks。"
         localSwitch.state = WorkspacePolicy.localSwitch ? .on : .off
         isolation.state = WorkspacePolicy.isolation ? .on : .off
@@ -1491,8 +1505,7 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
         }
         cellView?.toolTip = win.title
         cellView?.imageView?.image = win.icon
-        let borrowed = WorkspaceManager.shared.isBorrowed(win.id)
-        cellView?.textField?.stringValue = win.appName + (borrowed ? " · 临时使用" : "")
+        cellView?.textField?.stringValue = win.appName
 
         if let titleLabel = objc_getAssociatedObject(cellView!, &cellTitleLabelKey) as? NSTextField
         {
@@ -1669,6 +1682,7 @@ extension ConfigPanelController: NSTextFieldDelegate {
         try? FileManager.default.removeItem(at: Persistence.appStateFileUrl())
 
         // Clear in-memory state and recreate a single Default workspace
+        DisplayBindings.shared.forget()
         WorkspaceManager.shared.workspaces.removeAll()
         let defaultWs = WorkspaceManager.shared.createWorkspace(name: "默认工作间", color: .blue)
         WorkspaceManager.shared.activeWorkspaceId = defaultWs.id

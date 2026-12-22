@@ -230,7 +230,7 @@ final class WindowLayoutManager {
     // MARK: Focus cycling
 
     private func cycleFocusInWorkspace(forward: Bool, from element: AXUIElement?) {
-        guard let activeId = WorkspaceManager.shared.activeWorkspaceId,
+        guard let activeId = WorkspaceManager.shared.focusedWorkspaceId,
             let workspace = WorkspaceManager.shared.workspaces.first(where: {
                 $0.id == activeId
             })
@@ -283,7 +283,7 @@ final class WindowLayoutManager {
     ) {
         _ = element  // Reorder operates on Deks-tracked session windows, not raw AX.
         guard let focused = WindowTracker.shared.getFrontmostSessionWindow() else { return }
-        guard let activeId = WorkspaceManager.shared.activeWorkspaceId else { return }
+        guard let activeId = WorkspaceManager.shared.focusedWorkspaceId else { return }
         guard
             let wsIndex = WorkspaceManager.shared.workspaces.firstIndex(where: {
                 $0.id == activeId
@@ -613,7 +613,7 @@ final class WindowLayoutManager {
         return (windowRef as! AXUIElement)
     }
 
-    private func currentFrame(of element: AXUIElement) -> CGRect? {
+    func currentFrame(of element: AXUIElement) -> CGRect? {
         var posRef: CFTypeRef?
         var sizeRef: CFTypeRef?
         guard
@@ -637,7 +637,7 @@ final class WindowLayoutManager {
     /// Write a new frame to the AX element. Sets position → size → position
     /// so that apps which clamp size on position change settle to the right
     /// final frame (the standard tiling-manager trick).
-    private func setFrame(_ frame: CGRect, for element: AXUIElement) {
+    func setFrame(_ frame: CGRect, for element: AXUIElement) {
         var position = CGPoint(x: frame.origin.x.rounded(), y: frame.origin.y.rounded())
         var size = CGSize(width: frame.width.rounded(), height: frame.height.rounded())
 
@@ -684,7 +684,7 @@ final class WindowLayoutManager {
     }
 
     private func workspaceWindowElements() -> [AXUIElement] {
-        guard let activeId = WorkspaceManager.shared.activeWorkspaceId,
+        guard let activeId = WorkspaceManager.shared.focusedWorkspaceId,
             let workspace = WorkspaceManager.shared.workspaces.first(where: {
                 $0.id == activeId
             })

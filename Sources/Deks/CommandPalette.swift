@@ -570,7 +570,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
         targetSessionWindows = []
         targetIndex = 0
 
-        if let activeId = WorkspaceManager.shared.activeWorkspaceId,
+        if let activeId = WorkspaceManager.shared.focusedWorkspaceId,
             let workspace = WorkspaceManager.shared.workspaces.first(where: {
                 $0.id == activeId
             })
@@ -683,8 +683,7 @@ final class CommandPalette: NSWindowController, NSTextFieldDelegate, NSTableView
             let owning = WorkspaceManager.shared.workspaces.first {
                 $0.assignedWindows.contains(where: { $0.id == win.id })
             }
-            if let owning, owning.id != WorkspaceManager.shared.activeWorkspaceId,
-               !WorkspaceManager.shared.isBorrowed(win.id), !WorkspaceManager.shared.isWindowPinned(win.id) {
+            if let owning, !WorkspaceManager.shared.isShown(owning.id), !WorkspaceManager.shared.isWindowPinned(win.id) {
                 WorkspaceManager.shared.switchTo(
                     workspaceId: owning.id,
                     force: true,

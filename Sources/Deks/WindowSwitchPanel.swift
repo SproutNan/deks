@@ -62,7 +62,7 @@ final class WindowSwitchPanel {
         let manager = WorkspaceManager.shared
         guard manager.isDeksCurrentlyEnabled, let active = manager.activeWorkspaceId else { return false }
         // Do not trap the user in an empty workspace.
-        guard capturing || manager.visibleWindowIDs(active: active)
+        guard capturing || manager.allShownWindowIDs(active: active)
             .contains(where: { WindowTracker.shared.sessionWindows[$0] != nil }) else { return false }
         let reverse = event.flags.contains(.maskShift)
         capturing = true
@@ -85,6 +85,7 @@ final class WindowSwitchPanel {
     private func advance(active: UUID, reverse: Bool) {
         let manager = WorkspaceManager.shared
         guard manager.activeWorkspaceId == active, manager.isDeksCurrentlyEnabled else { cancel(); return }
+        guard let active = group ?? manager.focusedWorkspaceId else { return }
         let tracker = WindowTracker.shared
         if group != active {
             group = active
@@ -104,7 +105,7 @@ final class WindowSwitchPanel {
     private func commit() {
         defer { dismiss() }
         let manager = WorkspaceManager.shared
-        guard let group, manager.activeWorkspaceId == group, manager.isDeksCurrentlyEnabled,
+        guard let group, manager.isShown(group), manager.isDeksCurrentlyEnabled,
               let index, ids.indices.contains(index),
               manager.visibleWindowIDs(active: group).contains(ids[index]),
               let window = WindowTracker.shared.sessionWindows[ids[index]] else { return }

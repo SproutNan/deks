@@ -502,8 +502,7 @@ class MenuBarViewController: NSViewController {
         let hasFocus = focused != nil
         let activeName = hasFocus ? (focused?.appName ?? "") : "无活动窗口"
 
-        let borrowed = focused.map { WorkspaceManager.shared.isBorrowed($0.id) } ?? false
-        addSectionHeader(borrowed ? "临时使用 · 切换工作间后归还" : "上次使用的窗口")
+        addSectionHeader("上次使用的窗口")
 
         let row = NSStackView()
         row.orientation = .horizontal
@@ -653,13 +652,14 @@ class MenuBarViewController: NSViewController {
             }
 
             let isActive = ws.id == activeId
+            let fixed = WorkspaceManager.shared.fixedNames(for: ws.id)
             let shortcut: String? = index < 9 ? "⌃\(index + 1)" : nil
 
             let row = WorkspaceRowView(
                 workspaceId: ws.id,
                 name: ws.displayName,
                 color: ws.color.nsColor,
-                subtitle: subtitle,
+                subtitle: fixed.isEmpty ? subtitle : fixed + " · " + subtitle,
                 pinnedCount: pinnedCount,
                 shortcut: shortcut,
                 isActive: isActive,
@@ -715,6 +715,10 @@ class MenuBarViewController: NSViewController {
         addRow(brandWrapper)
     }
 
+    private func workspacesSignature() -> String {
+        WorkspaceManager.shared.workspaces.map { WorkspaceManager.shared.fixedNames(for: $0.id) }.joined(separator: "|")
+    }
+
     private func buildRenderSignature() -> String {
         let activeID = WorkspaceManager.shared.activeWorkspaceId?.uuidString ?? "none"
         let workspaces = WorkspaceManager.shared.workspaces.map { ws in
@@ -728,7 +732,7 @@ class MenuBarViewController: NSViewController {
         let telemetrySig =
             "\(telemetry.totalFailures)|\(telemetry.hideFailures)|\(telemetry.showFailures)|\(telemetry.focusFailures)"
 
-        return [searchQuery, activeID, focused, telemetrySig, workspaces].joined(separator: "###")
+        return [searchQuery, activeID, focused, telemetrySig, workspaces, workspacesSignature()].joined(separator: "###")
     }
 
     // MARK: Component factories
