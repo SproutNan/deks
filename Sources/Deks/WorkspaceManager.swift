@@ -148,6 +148,7 @@ class WorkspaceManager {
         for i in 0..<workspaces.count {
             var validRefs = [WindowRef]()
             for ref in workspaces[i].assignedWindows {
+                if ref.managesApplication { validRefs.append(ref); continue }
                 let isAppRunning = runningApps.contains(ref.bundleID)
 
                 if isAppRunning {
@@ -585,6 +586,26 @@ class WorkspaceManager {
         return added
     }
 
+    func assignWholeApplication(_ ref: WindowRef, to target: UUID?) {
+        guard ref.managesApplication, target == nil || workspaces.contains(where: { $0.id == target }) else { return }
+        let tracker = WindowTracker.shared
+        let prior = workspaces.flatMap(\.assignedWindows).filter { $0.bundleID == ref.bundleID }
+        if AXIsProcessTrusted() {
+            // Undo the previous ownership's hidden state before changing modes.
+            for old in prior {
+                guard let live = tracker.sessionWindows[old.id] else { continue }
+                if target == nil || !old.managesApplication { _ = tracker.showSessionWindow(live) }
+            }
+        }
+        workspaces = WorkspaceMutations.assignApplication(ref, to: target, in: workspaces)
+        saveWorkspaces()
+        if AXIsProcessTrusted() {
+            tracker.synchronizeSession(workspaces: workspaces)
+            if target != nil { refreshVisibility(for: ref.id) }
+        }
+        menuBarRefreshIfNeeded()
+    }
+
     func assignWindow(_ tracked: TrackedWindow, to workspaceId: UUID) {
         guard let wsIndex = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
         let reference = WindowRef(
@@ -614,6 +635,15 @@ class WorkspaceManager {
         }
 
         let fallbackRef = makeWindowRef(from: session)
+        if session.wholeApp {
+            // Conversion of already grouped windows requires the settings confirmation.
+            guard !workspaces.flatMap(\.assignedWindows).contains(where: {
+                $0.bundleID == session.bundleID && !$0.managesApplication
+            }) else { return false }
+            assignWholeApplication(workspaces.flatMap(\.assignedWindows).first { $0.id == session.id }
+                ?? fallbackRef, to: workspaces[index].id)
+            return true
+        }
         workspaces = WorkspaceMutations.moveWindowToFront(
             of: workspaces,
             windowID: session.id,
@@ -681,6 +711,11 @@ class WorkspaceManager {
         guard workspaces.count > 1 else { return false }
 
         let wasActive = (activeWorkspaceId == id)
+        for ref in workspaces[wsIndex].assignedWindows where ref.managesApplication {
+            if let win = WindowTracker.shared.sessionWindows[ref.id] {
+                _ = WindowTracker.shared.showSessionWindow(win)
+            }
+        }
         workspaces.remove(at: wsIndex)
         DisplayBindings.shared.forget(id)
 
@@ -743,7 +778,7 @@ class WorkspaceManager {
         var removedCount = 0
         for i in 0..<workspaces.count {
             let before = workspaces[i].assignedWindows.count
-            workspaces[i].assignedWindows.removeAll { $0.bundleID == bundleID }
+            workspaces[i].assignedWindows.removeAll { $0.bundleID == bundleID && !$0.managesApplication }
             removedCount += (before - workspaces[i].assignedWindows.count)
         }
 
@@ -954,6 +989,7 @@ class WorkspaceManager {
         for i in 0..<workspaces.count {
             let before = workspaces[i].assignedWindows.count
             workspaces[i].assignedWindows.removeAll { ref in
+                if ref.managesApplication { return false }
                 // Keep if the app is still running
                 if runningBundles.contains(ref.bundleID) { return false }
                 // Keep if the window is still in the live session
@@ -1032,21 +1068,34 @@ class WorkspaceManager {
     }
 
     private func place(_ session: WindowTracker.SessionWindow, owner: UUID, plan: DisplayPlan) {
-        guard !plan.fixed.isEmpty, !session.wholeApp else { return }
+        guard !plan.fixed.isEmpty else { return }
+        if session.wholeApp {
+            for window in WindowTracker.shared.applicationWindows(session.bundleID) {
+                var movable = DarwinBoolean(false)
+                guard AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &movable) == .success,
+                      movable.boolValue else { continue }
+                placeElement(window, id: nil, owner: owner, plan: plan)
+            }
+        } else {
+            placeElement(session.axElement, id: session.id, owner: owner, plan: plan)
+        }
+    }
+
+    private func placeElement(_ element: AXUIElement, id: UUID?, owner: UUID, plan: DisplayPlan) {
         let store = DisplayBindings.shared
-        let preferred = (restoringDisplays || lastShown.isEmpty) ? store.preferred(session.id) : nil
+        let preferred = (restoringDisplays || lastShown.isEmpty) ? id.flatMap { store.preferred($0) } : nil
         let layout = WindowLayoutManager.shared
-        guard let frame = layout.currentFrame(of: session.axElement), frame.width > 0, frame.height > 0,
+        guard let frame = layout.currentFrame(of: element), frame.width > 0, frame.height > 0,
               let destination = plan.destination(for: owner, frame: frame, preferred: preferred) else { return }
         if plan.screen(for: frame)?.id == destination.id {
-            store.remember(session.id, screen: destination.id)
+            if let id { store.remember(id, screen: destination.id) }
             return
         }
         var full: CFTypeRef?
-        if AXUIElementCopyAttributeValue(session.axElement, "AXFullScreen" as CFString, &full) == .success,
+        if AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &full) == .success,
            full as? Bool == true { return }
-        layout.setFrame(plan.movedFrame(frame, to: destination), for: session.axElement)
-        store.remember(session.id, screen: destination.id)
+        layout.setFrame(plan.movedFrame(frame, to: destination), for: element)
+        if let id { store.remember(id, screen: destination.id) }
     }
 
     private func maintainPlacement() {
@@ -1055,7 +1104,11 @@ class WorkspaceManager {
         guard !plan.fixed.isEmpty else { return }
         for ws in workspaces where plan.shown.contains(ws.id) {
             for ref in ws.assignedWindows where !ref.isPinned {
-                guard let win = WindowTracker.shared.sessionWindows[ref.id], !win.wholeApp else { continue }
+                guard let win = WindowTracker.shared.sessionWindows[ref.id] else { continue }
+                if win.wholeApp {
+                    place(win, owner: ws.id, plan: plan)
+                    continue
+                }
                 var minimized: CFTypeRef?
                 if AXUIElementCopyAttributeValue(win.axElement, kAXMinimizedAttribute as CFString,
                     &minimized) == .success, minimized as? Bool == false {
@@ -1068,6 +1121,11 @@ class WorkspaceManager {
     func dockRequested(bundle: String) {
         guard isDeksEnabled, activeWorkspaceId != nil,
               workspaces.contains(where: { $0.assignedWindows.contains { $0.bundleID == bundle } }) else { return }
+        if let group = workspaces.first(where: { ws in
+            ws.assignedWindows.contains { $0.bundleID == bundle && $0.managesApplication && !$0.isPinned }
+        }), !isShown(group.id) {
+            switchTo(workspaceId: group.id, force: true, source: "dock_whole_app")
+        }
         pendingBundle = bundle
         requestSerial &+= 1
         let serial = requestSerial
@@ -1113,7 +1171,7 @@ class WorkspaceManager {
             guard let session = tracker.sessionWindows[id],
                   !periodic || pendingBundle != session.bundleID else { continue }
             if session.wholeApp {
-                guard let app = NSRunningApplication(processIdentifier: session.pid), !app.isHidden else { continue }
+                guard tracker.instances(session.bundleID).contains(where: { !$0.isHidden }) else { continue }
                 _ = tracker.hideSessionWindow(session)
                 continue
             }

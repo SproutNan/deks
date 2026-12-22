@@ -210,15 +210,71 @@ class WindowTracker {
     private let compatibilityApps = Set(["com.tencent.ioa", "com.tencent.xinwechat", "com.tencent.qq"])
     private var lastDiscovery: [String: String] = [:]
 
+    func applicationID(_ bundle: String) -> UUID {
+        stableWindowID(seed: "whole-app|" + bundle)
+    }
+
+    // Include user-facing menu bar apps, but not nested helpers, system agents or Deks.
+    func applicationCatalog() -> [String: NSRunningApplication] {
+        var result = [String: NSRunningApplication]()
+        for app in NSWorkspace.shared.runningApplications {
+            guard !app.isTerminated, let url = app.bundleURL, url.pathExtension == "app",
+                  let bundle = app.bundleIdentifier, !bundle.isEmpty,
+                  bundle != Bundle.main.bundleIdentifier, bundle != "com.neelbansal.deks",
+                  !bundle.hasPrefix("com.neelbansal.deks."), app.activationPolicy != .prohibited,
+                  !url.path.contains("/Contents/"), !url.path.contains("/Library/CoreServices/") else { continue }
+            if app.activationPolicy != .regular && !url.path.contains("/Applications/") { continue }
+            if result[bundle] == nil || app.isActive { result[bundle] = app }
+        }
+        return result
+    }
+
+    func applicationWindows(_ bundle: String) -> [AXUIElement] {
+        var windows = [AXUIElement]()
+        for app in instances(bundle) {
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success {
+                windows += value as? [AXUIElement] ?? []
+            }
+            for key in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] {
+                guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success,
+                      let item = value, CFGetTypeID(item) == AXUIElementGetTypeID() else { continue }
+                let win = item as! AXUIElement
+                if !windows.contains(where: { CFEqual($0, win) }) { windows.append(win) }
+            }
+        }
+        return windows
+    }
+
+    func instances(_ bundle: String) -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundle).filter {
+            !$0.isTerminated && $0.activationPolicy != .prohibited
+        }
+    }
+
     func synchronizeSession(workspaces: [Workspace]) {
+        let whole = workspaces.flatMap(\.assignedWindows).filter(\.managesApplication)
+        let managed = Set(whole.map(\.bundleID))
         let runningApps = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular
+            $0.activationPolicy == .regular && !managed.contains($0.bundleIdentifier ?? "")
         }
         var activeElements = [AXUIElement]()
         var proxyIDs = Set<UUID>()
         var failedPIDs = Set<pid_t>()
         var titleOccurrences: [String: Int] = [:]
 
+        if !whole.isEmpty {
+            let catalog = applicationCatalog()
+            for ref in whole {
+                guard let app = catalog[ref.bundleID] else { continue }
+                let pid = app.processIdentifier
+                proxyIDs.insert(ref.id)
+                sessionWindows[ref.id] = SessionWindow(id: ref.id, axElement: AXUIElementCreateApplication(pid),
+                    pid: pid, bundleID: ref.bundleID, appName: app.localizedName ?? ref.bundleID,
+                    initialTitle: "", windowNumber: nil, cgWindowID: nil, wholeApp: true)
+            }
+        }
         for app in runningApps {
             let pid = app.processIdentifier
             let appElement = AXUIElementCreateApplication(pid)
@@ -242,16 +298,14 @@ class WindowTracker {
                     if !axWindows.contains(where: { CFEqual($0, element) }) { axWindows.append(element) }
                 }
             }
-            let refs = compatible ? workspaces.flatMap(\.assignedWindows).filter { $0.bundleID == bundleID } : []
-            let appRef = refs.first { if case .appOnly = $0.matchRule { return true }; return false }
-            if result != .success && axWindows.isEmpty && appRef == nil {
+            if result != .success && axWindows.isEmpty {
                 failedPIDs.insert(pid)
                 if !compatible || sessionWindows.values.contains(where: { $0.pid == pid && !$0.wholeApp }) {
                     continue
                 }
             }
             // Some apps temporarily omit minimized windows from AXWindows.
-            if compatible && appRef == nil {
+            if compatible {
                 for known in sessionWindows.values where known.pid == pid && !known.wholeApp {
                     if !axWindows.contains(where: { CFEqual($0, known.axElement) }),
                        boolAttributeValue(known.axElement, attribute: kAXMinimizedAttribute as CFString) == true {
@@ -260,7 +314,6 @@ class WindowTracker {
                 }
             }
             let start = activeElements.count
-            if compatible && appRef != nil { axWindows.removeAll() }
             for (appWindowIndex, window) in axWindows.enumerated() {
                 if sessionWindows.values.contains(where: { !$0.wholeApp && CFEqual($0.axElement, window) }) {
                     activeElements.append(window)
@@ -379,7 +432,7 @@ class WindowTracker {
             if compatible {
                 let count = activeElements.count - start
                 if count == 0 {
-                    let id = appRef?.id ?? stableWindowID(seed: "whole-app|" + bundleID)
+                    let id = applicationID(bundleID)
                     proxyIDs.insert(id)
                     sessionWindows[id] = SessionWindow(id: id, axElement: appElement, pid: pid,
                         bundleID: bundleID, appName: appName, initialTitle: "", windowNumber: nil,
@@ -414,8 +467,9 @@ class WindowTracker {
     @discardableResult
     func hideSessionWindow(_ sessionWin: SessionWindow) -> Bool {
         if sessionWin.wholeApp {
-            guard let app = NSRunningApplication(processIdentifier: sessionWin.pid) else { return false }
-            return app.isHidden || app.hide()
+            let apps = instances(sessionWin.bundleID)
+            let results = apps.map { $0.isHidden || $0.hide() }
+            return !results.isEmpty && !results.contains(false)
         }
         let success = setBoolAttribute(
             sessionWin.axElement,
@@ -432,8 +486,9 @@ class WindowTracker {
     @discardableResult
     func showSessionWindow(_ sessionWin: SessionWindow) -> Bool {
         if sessionWin.wholeApp {
-            guard let app = NSRunningApplication(processIdentifier: sessionWin.pid) else { return false }
-            return !app.isHidden || app.unhide()
+            let apps = instances(sessionWin.bundleID)
+            let results = apps.map { !$0.isHidden || $0.unhide() }
+            return !results.isEmpty && !results.contains(false)
         }
         let success = setBoolAttribute(
             sessionWin.axElement,
@@ -455,8 +510,7 @@ class WindowTracker {
     @discardableResult
     func raiseSessionWindow(_ sessionWin: SessionWindow) -> Bool {
         if sessionWin.wholeApp {
-            guard let app = NSRunningApplication(processIdentifier: sessionWin.pid) else { return false }
-            return true
+            return NSRunningApplication(processIdentifier: sessionWin.pid) != nil
         }
         let status = AXUIElementPerformAction(
             sessionWin.axElement,
@@ -504,7 +558,7 @@ class WindowTracker {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
             return nil
         }
-        if let proxy = sessionWindows.values.first(where: { $0.pid == pid && $0.wholeApp }) { return proxy }
+        if let proxy = sessionWindows.values.first(where: { $0.wholeApp && ($0.pid == pid || $0.bundleID == NSWorkspace.shared.frontmostApplication?.bundleIdentifier) }) { return proxy }
         let appElement = AXUIElementCreateApplication(pid)
         var winRef: CFTypeRef?
         guard

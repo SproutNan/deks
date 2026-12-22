@@ -59,6 +59,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     enum ViewMode: Equatable {
         case workspace(UUID)
         case all
+        case applications
         case unassigned
     }
 
@@ -73,6 +74,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         let title: String
         let appName: String
         var icon: NSImage?
+        var wholeApp = false
     }
 
     private var leftWindows: [UnifiedWindow] = []
@@ -952,6 +954,8 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         rightPopup.lastItem?.representedObject = "unassigned"
         rightPopup.addItem(withTitle: "所有窗口 · 直接选择归属")
         rightPopup.lastItem?.representedObject = "all"
+        rightPopup.addItem(withTitle: "所有应用 · 整体管理")
+        rightPopup.lastItem?.representedObject = "applications"
 
         for ws in wss {
             leftPopup.addItem(withTitle: "工作间 · \(ws.displayName)")
@@ -976,6 +980,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     private func selectMode(_ mode: ViewMode?, in popup: NSPopUpButton) {
         guard let mode = mode else { return }
         switch mode {
+        case .applications: popup.selectItem(at: 2)
         case .all:
             popup.selectItem(at: 1)
         case .unassigned:
@@ -992,7 +997,12 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         if isUpdatingPopups { return }
 
         let selected = sender.selectedItem?.representedObject
-        let mode: ViewMode = (selected as? String) == "all" ? .all : (selected as? UUID).map { .workspace($0) } ?? .unassigned
+        let mode: ViewMode
+        switch selected as? String {
+        case "applications": mode = .applications
+        case "all": mode = .all
+        default: mode = (selected as? UUID).map { .workspace($0) } ?? .unassigned
+        }
         let source = (sender === leftPopup) ? "left" : "right"
         let previous = (sender === leftPopup) ? leftMode : rightMode
 
@@ -1289,8 +1299,27 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
                 let icon = fetchIcon(bundleID: ref.bundleID)
                 return UnifiedWindow(
                     id: ref.id, bundleID: ref.bundleID, title: ref.windowTitle, appName: appName,
-                    icon: icon)
+                    icon: icon, wholeApp: ref.managesApplication)
             }
+        case .applications:
+            let tracker = WindowTracker.shared
+            let catalog = tracker.applicationCatalog()
+            let refs = WorkspaceManager.shared.workspaces.flatMap(\.assignedWindows)
+            let bundles = Set(catalog.keys).union(refs.filter(\.managesApplication).map(\.bundleID))
+            return bundles.map { bundle in
+                let app = catalog[bundle]
+                let whole = refs.first { $0.bundleID == bundle && $0.managesApplication }
+                let count = refs.filter { $0.bundleID == bundle && !$0.managesApplication }.count
+                let status: String
+                if app == nil { status = "未运行 · 保留归属" }
+                else if whole != nil { status = "整个应用" }
+                else if count > 0 { status = "已按窗口分配 · " + String(count) + " 个" }
+                else if app?.activationPolicy == .accessory { status = "菜单栏应用" }
+                else { status = "按应用整体分配" }
+                return UnifiedWindow(id: whole?.id ?? tracker.applicationID(bundle), bundleID: bundle,
+                    title: status, appName: app?.localizedName ?? resolvedAppName(for: bundle),
+                    icon: app?.icon ?? fetchIcon(bundleID: bundle), wholeApp: true)
+            }.sorted { $0.appName.localizedStandardCompare($1.appName) == .orderedAscending }
         case .all, .unassigned:
             let all = WindowTracker.shared.sessionWindows.values
             let filtered = all.filter { sessionWin in
@@ -1303,7 +1332,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
                 let icon = fetchIcon(bundleID: $0.bundleID)
                 return UnifiedWindow(
                     id: $0.id, bundleID: $0.bundleID, title: $0.currentTitle, appName: $0.appName,
-                    icon: icon)
+                    icon: icon, wholeApp: $0.wholeApp)
             }
             return stableOrderedWindows(mapped.sorted { ($0.appName, $0.title) < ($1.appName, $1.title) }, for: mode)
         }
@@ -1351,7 +1380,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         let srcMode = src == .left ? leftMode : rightMode
         let dstMode = dst == .left ? leftMode : rightMode
         let windows = src == .left ? leftWindows : rightWindows
-        guard windows.indices.contains(index), let dstMode, dstMode != .all,
+        guard windows.indices.contains(index), let dstMode, dstMode != .all, dstMode != .applications,
               srcMode != dstMode else { return }
         assign(windows[index], to: dstMode)
     }
@@ -1370,6 +1399,25 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
 
     private func assign(_ win: UnifiedWindow, to mode: ViewMode) {
         let manager = WorkspaceManager.shared
+        if win.wholeApp {
+            let target: UUID?
+            if case .workspace(let id) = mode { target = id } else { target = nil }
+            let refs = manager.workspaces.flatMap(\.assignedWindows).filter { $0.bundleID == win.bundleID }
+            if target != nil && refs.contains(where: { !$0.managesApplication }) {
+                let alert = NSAlert()
+                alert.messageText = "将「" + win.appName + "」改为整应用管理？"
+                alert.informativeText = "现有的单独窗口分配将被替换。以后该应用的所有窗口都属于所选工作间。"
+                alert.addButton(withTitle: "合并窗口")
+                alert.addButton(withTitle: "取消")
+                guard alert.runModal() == .alertFirstButtonReturn else { reloadData(); return }
+            }
+            var ref = refs.first(where: \.managesApplication) ?? WindowRef(id: win.id,
+                bundleID: win.bundleID, windowTitle: "整个应用", matchRule: .appOnly(win.bundleID))
+            ref.windowTitle = "整个应用"
+            manager.assignWholeApplication(ref, to: target)
+            reloadData()
+            return
+        }
         if case .workspace(let id) = mode {
             guard let index = manager.workspaces.firstIndex(where: { $0.id == id }) else { return }
             let rule = WindowTracker.shared.sessionWindows[win.id]?.assignmentRule ?? .exactTitle(win.title)
@@ -1405,7 +1453,7 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
         -> NSView?
     {
         let win = (tableView === leftList) ? leftWindows[row] : rightWindows[row]
-        let showOwner = tableView === rightList && rightMode == .all
+        let showOwner = tableView === rightList && (rightMode == .all || rightMode == .applications)
         let identifier = NSUserInterfaceItemIdentifier(showOwner ? "OwnerCell" : "ModernCell")
 
         var cellView =
@@ -1496,7 +1544,7 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
         if showOwner, let owner = cellView?.subviews.compactMap({ $0 as? NSPopUpButton }).first {
             owner.identifier = NSUserInterfaceItemIdentifier(win.id.uuidString)
             owner.removeAllItems()
-            owner.addItem(withTitle: "未分配")
+            owner.addItem(withTitle: rightMode == .applications ? "按窗口管理" : "未分配")
             for (i, ws) in WorkspaceManager.shared.workspaces.enumerated() {
                 owner.addItem(withTitle: "\(i+1) · \(ws.displayName)")
                 owner.lastItem?.representedObject = ws.id
@@ -1533,7 +1581,7 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
         guard let source = info.draggingSource as? NSTableView, source !== tableView else {
             return []
         }
-        if tableView === rightList && rightMode == .all { return [] }
+        if tableView === rightList && (rightMode == .all || rightMode == .applications) { return [] }
         tableView.setDropRow(tableView.numberOfRows, dropOperation: .above)
         return .move
     }
@@ -1749,6 +1797,7 @@ extension ConfigPanelController: NSTextFieldDelegate {
     private func modeDescription(_ mode: ViewMode?) -> String {
         guard let mode else { return "none" }
         switch mode {
+        case .applications: return "applications"
         case .all: return "all"
         case .unassigned:
             return "unassigned"

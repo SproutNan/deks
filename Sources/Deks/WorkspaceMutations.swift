@@ -89,3 +89,26 @@ enum WorkspaceMutations {
         return result
     }
 }
+
+extension WindowRef {
+    var managesApplication: Bool {
+        if case .appOnly = matchRule { return true }
+        return false
+    }
+}
+
+extension WorkspaceMutations {
+    /// One app-level owner supersedes individual windows of the same bundle.
+    static func assignApplication(_ ref: WindowRef, to target: UUID?, in groups: [Workspace]) -> [Workspace] {
+        guard ref.managesApplication, target == nil || groups.contains(where: { $0.id == target })
+        else { return groups }
+        var result = groups
+        for i in result.indices {
+            result[i].assignedWindows.removeAll {
+                $0.bundleID == ref.bundleID && (target != nil || $0.managesApplication)
+            }
+            if result[i].id == target { result[i].assignedWindows.insert(ref, at: 0) }
+        }
+        return result
+    }
+}

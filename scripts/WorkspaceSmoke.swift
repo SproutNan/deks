@@ -65,6 +65,21 @@ struct WorkspaceSmoke {
         precondition(WorkspacePolicy.step(0, count: 3, reverse: true) == 2)
         precondition(WorkspacePolicy.step(2, count: 3, reverse: false) == 0)
         precondition(WorkspacePolicy.step(0, count: 1, reverse: true) == 0)
+        let app = WindowRef(id: UUID(), bundleID: first.bundleID, windowTitle: "整个应用",
+                            matchRule: .appOnly(first.bundleID))
+        let combined = WorkspaceMutations.assignApplication(app, to: empty.id, in: groups)
+        precondition(combined[0].assignedWindows.isEmpty && combined[1].assignedWindows.isEmpty)
+        precondition(combined[2].assignedWindows.map(\.id) == [app.id])
+        let encoded = try! JSONEncoder().encode(combined)
+        let restored = try! JSONDecoder().decode([Workspace].self, from: encoded)
+        precondition(restored[2].assignedWindows[0].managesApplication)
+        let reassigned = WorkspaceMutations.assignApplication(app, to: b.id, in: restored)
+        precondition(reassigned[1].assignedWindows.map(\.id) == [app.id])
+        precondition(reassigned[2].assignedWindows.isEmpty)
+        let released = WorkspaceMutations.assignApplication(app, to: nil, in: reassigned)
+        precondition(released.allSatisfy { $0.assignedWindows.isEmpty })
+        let preserved = WorkspaceMutations.assignApplication(app, to: nil, in: groups)
+        precondition(preserved[1].assignedWindows.map(\.id) == [second.id, shared.id])
         print("Workspace policy checks passed")
     }
 }

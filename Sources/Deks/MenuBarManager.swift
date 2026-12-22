@@ -806,6 +806,16 @@ class MenuBarViewController: NSViewController {
         let rule = focused.assignmentRule
         let ref = WindowRef(id: focused.id, bundleID: focused.bundleID,
                             windowTitle: focused.currentTitle, matchRule: rule)
+        if focused.wholeApp {
+            let existing = manager.workspaces.flatMap(\.assignedWindows).filter { $0.bundleID == focused.bundleID }
+            if existing.contains(where: { !$0.managesApplication }) {
+                MenuBarManager.shared.openSettings()
+                return
+            }
+            manager.assignWholeApplication(existing.first ?? ref, to: targetId)
+            MenuBarManager.shared.closePopover()
+            return
+        }
         manager.workspaces = WorkspaceMutations.moveWindowToFront(of: manager.workspaces,
             windowID: focused.id, targetIndex: index, fallbackRef: ref)
         manager.saveWorkspaces()
