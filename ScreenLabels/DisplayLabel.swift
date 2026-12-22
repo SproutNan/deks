@@ -25,7 +25,7 @@ struct DisplayLabel {
         }
     }
     var atTop: Bool {
-        get { defaults.bool(forKey: "top." + id) }
+        get { defaults.object(forKey: "top." + id) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: "top." + id) }
     }
 

@@ -11,7 +11,8 @@ struct Check {
         left.rename("  调试\n中文  ")
         left.rename("  ")
         right.rename("Research 🧭")
-        right.atTop = true
+        precondition(left.atTop && right.atTop)
+        left.atTop = false
         let reconnected = DisplayLabel(id: "one", fallback: "Renamed Display", defaults: defaults)
         precondition(reconnected.name == "调试 中文" && !reconnected.atTop)
         precondition(right.name == "Research 🧭" && right.atTop)
