@@ -55,6 +55,14 @@ struct NativeSpace: Equatable {
         }
     }
 
+    // Relative navigation is safe only for actual neighbors, before filtering.
+    static func adjacentOffset(_ spaces: [Self], current: UInt64, target: UInt64) -> Int? {
+        guard let from = spaces.firstIndex(where: { $0.id == current }),
+              let to = spaces.firstIndex(where: { $0.id == target }),
+              abs(to - from) == 1 else { return nil }
+        return to - from
+    }
+
     static func destination(_ route: [UInt64], current: UInt64, reverse: Bool) -> UInt64? {
         guard !route.isEmpty else { return nil }
         if route.count == 1 && route.first == current { return nil }

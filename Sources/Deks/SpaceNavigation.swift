@@ -13,6 +13,16 @@ enum SpaceSnapshot {
         let spaces: [NativeSpace]
     }
 
+    static func contains(_ space: UInt64, window: UInt32) -> Bool {
+        typealias Membership = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+        guard let framework, let main = dlsym(framework, "SLSMainConnectionID"),
+              let symbol = dlsym(framework, "SLSCopySpacesForWindows") else { return false }
+        let connection = unsafeBitCast(main, to: Main.self)()
+        let values = unsafeBitCast(symbol, to: Membership.self)(connection, 7,
+            [NSNumber(value: window)] as CFArray)?.takeRetainedValue() as? [UInt64]
+        return values == [space]
+    }
+
     static func read() -> [String: Display] {
         guard let framework, let main = dlsym(framework, "SLSMainConnectionID"),
               let copy = dlsym(framework, "SLSCopyManagedDisplaySpaces") else { return [:] }
@@ -68,94 +78,91 @@ final class SpaceNavigation {
     }
 
     func step(screen: NSScreen, key: String, group: Workspace, reverse: Bool) {
-        guard !navigating, let (_, screenID) = DisplayBindings.identity(screen),
-              let display = SpaceSnapshot.read()[key] else { return }
+        guard !navigating, screen.frame.contains(NSEvent.mouseLocation),
+              NSScreen.screens.count == 1 || NSScreen.screensHaveSeparateSpaces else { return }
+        let before = SpaceSnapshot.read()
+        guard let display = before[key], before.count == NSScreen.screens.count else { return }
         let allowed = route(display, key: key, group: group)
         guard let target = NativeSpace.destination(allowed, current: display.current, reverse: reverse),
               let space = display.spaces.first(where: { $0.id == target }) else {
             report("no_destination", count: allowed.count)
             return
         }
+
+        let method: String
+        if let offset = NativeSpace.adjacentOffset(display.spaces, current: display.current, target: target) {
+            // macOS routes Move Left/Right a Space to the screen under the pointer.
+            guard moveOne(offset, screen: screen) else {
+                report("shortcut_unavailable", count: allowed.count)
+                return
+            }
+            method = "adjacent"
+        } else {
+            // Never walk through excluded Spaces or open the all-screen overview.
+            guard raiseExactWindow(space, screen: screen, group: group) else {
+                report("no_direct_window", count: allowed.count)
+                return
+            }
+            method = "direct"
+        }
         navigating = true
         Task { @MainActor in
             defer { self.navigating = false }
-            // AXRaise can switch directly to a native full screen, including
-            // another window of the same application. Verify before falling back.
-            if space.type == 4, let wid = space.window, let pid = space.pid,
-               let app = NSRunningApplication(processIdentifier: pid),
-               let bundle = app.bundleIdentifier,
-               let element = WindowTracker.shared.applicationWindows(bundle).first(where: {
-                   cgWindowIDForAXElement($0) == wid
-               }) {
-                if app.isHidden { app.unhide() }
-                _ = AXUIElementPerformAction(element, kAXRaiseAction as CFString)
-                try? await Task.sleep(for: .milliseconds(340))
+            try? await Task.sleep(for: .milliseconds(460))
+            let after = SpaceSnapshot.read()
+            let otherChanged = before.contains { id, value in
+                id != key && after[id]?.current != value.current
             }
-            guard let now = SpaceSnapshot.read()[key] else { return }
-            if now.current == target { report("direct", count: allowed.count); return }
-            guard now.current == display.current, valid(key, group.id, target) else { return }
-            let ok = await selectInOverview(key: key, screenID: screenID, target: target, owner: group.id)
-            report(ok ? "overview" : "not_switched", count: allowed.count)
+            let status = after[key]?.current == target ? method : "not_switched"
+            report(otherChanged ? "other_screen_changed" : status, count: allowed.count)
         }
     }
 
-    private func valid(_ key: String, _ owner: UUID, _ target: UInt64) -> Bool {
-        let manager = WorkspaceManager.shared
-        guard TrackpadSwipe.enabled, manager.isDeksCurrentlyEnabled,
-              let active = manager.activeWorkspaceId,
-              let screen = DisplayBindings.shared.screens.first(where: { $0.id == key }),
-              DisplayBindings.shared.plan(active: active, groups: manager.workspaces).workspace(on: screen) == owner,
-              let group = manager.workspaces.first(where: { $0.id == owner }),
-              let display = SpaceSnapshot.read()[key] else { return false }
-        return route(display, key: key, group: group).contains(target)
+    private func moveOne(_ offset: Int, screen: NSScreen) -> Bool {
+        let left = offset < 0
+        let code: CGKeyCode = left ? 123 : 124
+        let shortcuts = UserDefaults.standard.persistentDomain(forName: "com.apple.symbolichotkeys")?[
+            "AppleSymbolicHotKeys"] as? [String: [String: Any]]
+        if let entry = shortcuts?[left ? "79" : "81"] {
+            if entry["enabled"] as? Bool == false { return false }
+            if let value = entry["value"] as? [String: Any], let params = value["parameters"] as? [Int] {
+                guard params.count == 3, params[1] == Int(code),
+                      params[2] == Int(CGEventFlags.maskControl.rawValue) else { return false }
+            }
+        }
+        guard NSEvent.modifierFlags.intersection([.command,.option,.shift,.control]).isEmpty,
+              let source = CGEventSource(stateID: .combinedSessionState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false),
+              screen.frame.contains(NSEvent.mouseLocation) else { return false }
+        for event in [down, up] {
+            event.flags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
+            event.post(tap: .cghidEventTap)
+        }
+        return true
+    }
+
+    private func raiseExactWindow(_ space: NativeSpace, screen: NSScreen, group: Workspace) -> Bool {
+        let tracker = WindowTracker.shared
+        for ref in group.assignedWindows {
+            guard let session = tracker.sessionWindows[ref.id] else { continue }
+            let elements = session.wholeApp ? tracker.applicationWindows(ref.bundleID) : [session.axElement]
+            for element in elements {
+                guard let id = cgWindowIDForAXElement(element) else { continue }
+                if space.type == 4 {
+                    guard id == space.window else { continue }
+                } else {
+                    guard space.type == 0, SpaceSnapshot.contains(space.id, window: id) else { continue }
+                }
+                guard screen.frame.contains(NSEvent.mouseLocation) else { return false }
+                return AXUIElementPerformAction(element, kAXRaiseAction as CFString) == .success
+            }
+        }
+        return false
     }
 
     private func report(_ status: String, count: Int) {
         TelemetryManager.shared.record(event: "space_swipe", level: "debug",
             metadata: ["result": status, "spaces": String(count)])
-    }
-
-    private func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value as? T
-    }
-
-    private func child(_ parent: AXUIElement, _ id: String, screen: UInt32? = nil) -> AXUIElement? {
-        let children: [AXUIElement] = attribute(parent, kAXChildrenAttribute) ?? []
-        return children.first {
-            let identifier: String? = attribute($0, kAXIdentifierAttribute)
-            guard identifier == id else { return false }
-            guard let screen else { return true }
-            let display: UInt32? = attribute($0, "AXDisplayID")
-            return screen == display
-        }
-    }
-
-    // Select an existing thumbnail by its display and current ordinal.
-    // Never send a relative arrow key, click a coordinate, or create/remove spaces.
-    private func selectInOverview(key: String, screenID: UInt32, target: UInt64, owner: UUID) async -> Bool {
-        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
-            .first?.processIdentifier else { return false }
-        let dock = AXUIElementCreateApplication(pid)
-        let url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
-        guard child(dock, "mc") == nil, NSWorkspace.shared.open(url) else { return false }
-        try? await Task.sleep(for: .milliseconds(270))
-        for _ in 0..<10 {
-            if let mc = child(dock, "mc"),
-               let screen = child(mc, "mc.display", screen: screenID),
-               let spaces = child(screen, "mc.spaces"), let list = child(spaces, "mc.spaces.list"),
-               let buttons: [AXUIElement] = attribute(list, kAXChildrenAttribute),
-               let display = SpaceSnapshot.read()[key], buttons.count == display.spaces.count,
-               let index = display.spaces.firstIndex(where: { $0.id == target }),
-               valid(key, owner, target) {
-                _ = AXUIElementPerformAction(buttons[index], kAXPressAction as CFString)
-                try? await Task.sleep(for: .milliseconds(420))
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        if child(dock, "mc") != nil { NSWorkspace.shared.open(url) }
-        return SpaceSnapshot.read()[key]?.current == target
     }
 }

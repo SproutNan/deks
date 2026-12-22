@@ -45,6 +45,10 @@ final class DisplayBindings: NSObject {
             let previous = self.screens
             self.refresh()
             guard !self.screens.isEmpty, self.screens != previous else { return }
+            if DisplayPlan.sameLayout(previous, self.screens) {
+                MenuBarManager.shared.updateTitle()
+                return
+            }
             WorkspaceManager.shared.displaysChanged()
         }
     }

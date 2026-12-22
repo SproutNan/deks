@@ -25,6 +25,12 @@ struct WorkspaceSmoke {
         }
         let laptop = screen("internal", x: 0, builtin: true)
         let left = screen("left", x: -1039), right = screen("right", x: 881)
+        let full = DisplayPlan.Screen(id: laptop.id, name: laptop.name, builtIn: true,
+                                      frame: laptop.frame, usable: laptop.frame)
+        precondition(DisplayPlan.sameLayout([laptop,left,right], [full,right,left]))
+        precondition(!DisplayPlan.sameLayout([laptop,left,right], [full,right]))
+        precondition(!DisplayPlan.sameLayout([laptop,left,right], [left,laptop,right]))
+        precondition(!DisplayPlan.sameLayout([laptop,left,right], [full,screen("left", x: -1700),right]))
         let pins = [left.id: a.id, right.id: b.id]
         let plan = DisplayPlan(screens: [laptop, right, left], bindings: pins, active: empty.id)
         precondition(plan.shown == [a.id, b.id, empty.id])

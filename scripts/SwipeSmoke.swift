@@ -40,6 +40,11 @@ struct SwipeSmoke {
             NativeSpace(id: 4, type: 4, window: 40, pid: 100),
             NativeSpace(id: 5, type: 4, window: 50, pid: 200)
         ]
+        precondition(NativeSpace.adjacentOffset(spaces, current: 2, target: 3) == 1)
+        precondition(NativeSpace.adjacentOffset(spaces, current: 3, target: 2) == -1)
+        precondition(NativeSpace.adjacentOffset(spaces, current: 3, target: 5) == nil)
+        precondition(NativeSpace.adjacentOffset(spaces, current: 5, target: 1) == nil)
+        precondition(NativeSpace.adjacentOffset(spaces, current: 5, target: 5) == nil)
         let route = NativeSpace.route(spaces, current: 3, remembered: 2, windows: [30], applications: [200])
         precondition(route == [2,3,5])
         precondition(NativeSpace.destination(route, current: 3, reverse: false) == 5)

@@ -31,6 +31,14 @@ struct DisplayPlan {
         let frame: CGRect
         let usable: CGRect
     }
+    // A fullscreen transition changes visibleFrame, not the display layout.
+    static func sameLayout(_ before: [Screen], _ after: [Screen]) -> Bool {
+        guard before.count == after.count, before.first?.id == after.first?.id else { return false }
+        return before.allSatisfy { old in
+            after.contains { $0.id == old.id && $0.builtIn == old.builtIn && $0.frame == old.frame }
+        }
+    }
+
     let screens: [Screen]
     let bindings: [String: UUID]
     let active: UUID
