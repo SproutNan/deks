@@ -56,11 +56,9 @@ private func receiveTouches(_ device: Device, _ data: UnsafeRawPointer?, _ count
 final class TrackpadSwipe {
     static let shared = TrackpadSwipe()
     static var enabled: Bool { UserDefaults.standard.bool(forKey: "deks.swipe") }
-    static var fill: Bool { UserDefaults.standard.object(forKey: "deks.swipeFill") as? Bool ?? true }
     private let framework = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW)
     private var devices: CFArray?
     private var active = [Device]()
-    private var cycles = [String: SwipeCycle]()
 
     func configure() {
         guard let framework,
@@ -75,7 +73,6 @@ final class TrackpadSwipe {
         }
         active.removeAll()
         devices = nil
-        cycles.removeAll()
         SwipeInput.shared.clear()
         guard Self.enabled, WorkspaceManager.shared.isDeksCurrentlyEnabled, AXIsProcessTrusted(),
               let list = unsafeBitCast(create, to: Create.self)()?.takeRetainedValue() else { return }
@@ -95,60 +92,14 @@ final class TrackpadSwipe {
     func cycle(reverse: Bool) {
         let manager = WorkspaceManager.shared
         guard Self.enabled, !active.isEmpty, manager.isDeksCurrentlyEnabled,
-              !manager.isManualOrganizationModeEnabled, NSEvent.pressedMouseButtons == 0,
+              NSEvent.pressedMouseButtons == 0,
               let id = manager.activeWorkspaceId,
               let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }),
               let key = DisplayBindings.identity(screen)?.key else { return }
+        if manager.isManualOrganizationModeEnabled && ConfigPanelController.shared.window?.isKeyWindow == true { return }
         let plan = DisplayBindings.shared.plan(active: id, groups: manager.workspaces)
         guard let display = plan.screens.first(where: { $0.id == key }),
               let group = manager.workspaces.first(where: { $0.id == plan.workspace(on: display) }) else { return }
-        let tracker = WindowTracker.shared
-        let layout = WindowLayoutManager.shared
-        var targets = [UUID: WindowTracker.SessionWindow]()
-        let candidates = group.assignedWindows.compactMap { ref -> UUID? in
-            guard !ref.isPinned, let window = tracker.sessionWindows[ref.id] else { return nil }
-            let elements = window.wholeApp ? tracker.applicationWindows(window.bundleID) : [window.axElement]
-            guard let element = elements.first(where: { element in
-                guard let frame = layout.currentFrame(of: element), plan.screen(for: frame)?.id == key,
-                      frame.width > 50, frame.height > 50 else { return false }
-                var full: CFTypeRef?
-                _ = AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &full)
-                return full as? Bool != true
-            }) else { return nil }
-            if window.wholeApp {
-                // Focus an actual window on this screen, never an unrelated
-                // frontmost window of the same app on another screen.
-                var pid: pid_t = 0
-                guard AXUIElementGetPid(element, &pid) == .success else { return nil }
-                targets[ref.id] = WindowTracker.SessionWindow(id: ref.id, axElement: element,
-                    pid: pid, bundleID: window.bundleID, appName: window.appName,
-                    initialTitle: "", windowNumber: nil, cgWindowID: cgWindowIDForAXElement(element))
-            } else {
-                targets[ref.id] = window
-            }
-            return ref.id
-        }
-        var focused = tracker.getFrontmostSessionWindow()?.id
-        if focused.map(candidates.contains) != true {
-            // The keyboard focus can be on a different display.
-            let stack = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                kCGNullWindowID) as? [[String: Any]] ?? []
-            focused = stack.lazy.compactMap { info -> UUID? in
-                guard let number = info[kCGWindowNumber as String] as? CGWindowID else { return nil }
-                return targets.first { $0.value.cgWindowID == number }?.key
-            }.first
-        }
-        let scope = key + group.id.uuidString
-        guard let target = cycles[scope, default: SwipeCycle()].target(candidates,
-            focused: focused, reverse: reverse),
-              let window = targets[target] else { return }
-        _ = tracker.showSessionWindow(window)
-        if let app = NSRunningApplication(processIdentifier: window.pid) {
-            if app.isHidden { app.unhide() }
-            if #available(macOS 14.0, *) { app.activate() }
-            else { app.activate(options: [.activateIgnoringOtherApps]) }
-        }
-        if Self.fill && tracker.sessionWindows[target]?.wholeApp == false { layout.fillForSwipe(window.axElement, frame: display.usable) }
-        _ = tracker.focusAndRaiseSessionWindow(window)
+        SpaceNavigation.shared.step(screen: screen, key: key, group: group, reverse: reverse)
     }
 }

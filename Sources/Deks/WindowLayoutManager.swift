@@ -317,16 +317,6 @@ final class WindowLayoutManager {
 
     // MARK: Single-window tiles
 
-    func fillForSwipe(_ element: AXUIElement, frame: CGRect) {
-        var writable = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &writable) == .success,
-              writable.boolValue, let rect = currentFrame(of: element), rect != frame else { return }
-        let key = hashKey(for: element)
-        if maximizedFrames[key] != rect { rememberCurrentFrame(of: element) }
-        setFrame(frame, for: element)
-        maximizedFrames[key] = currentFrame(of: element)
-    }
-
     func toggleMaximize() {
         guard let element = focusedWindowElement(), let screen = screen(for: element),
               let rect = currentFrame(of: element) else { return }

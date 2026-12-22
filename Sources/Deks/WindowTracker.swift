@@ -188,6 +188,12 @@ class WindowTracker {
         let cgWindowID: CGWindowID?
 
         var wholeApp = false
+        var nativeFullScreen: Bool {
+            guard !wholeApp else { return false }
+            var full: CFTypeRef?
+            return AXUIElementCopyAttributeValue(axElement, "AXFullScreen" as CFString, &full) == .success
+                && (full as? Bool == true)
+        }
         var assignmentRule: WindowMatchRule {
             if wholeApp { return .appOnly(bundleID) }
             return windowNumber.map { .windowNumber(bundleID, $0) } ?? .exactTitle(currentTitle)
@@ -359,8 +365,13 @@ class WindowTracker {
                 guard (size.width > 50 && size.height > 50) || directWindow else { continue }
                 activeElements.append(window)
 
-                var matchedID: UUID?
-                for ws in workspaces {
+                let liveNumber = cgWindowIDForAXElement(window)
+                // A native Space transition can replace the AX wrapper while
+                // preserving the same process and WindowServer window number.
+                var matchedID = liveNumber.flatMap { number in
+                    sessionWindows.first { $0.value.pid == pid && $0.value.cgWindowID == number }?.key
+                }
+                for ws in workspaces where matchedID == nil {
                     if let ref = ws.assignedWindows.first(where: {
                         sessionWindows[$0.id] == nil && matches(
                             ref: $0,
@@ -426,7 +437,7 @@ class WindowTracker {
                     appName: appName,
                     initialTitle: title,
                     windowNumber: windowNumber,
-                    cgWindowID: cgWindowIDForAXElement(window)
+                    cgWindowID: liveNumber
                 )
             }
             if compatible {
@@ -448,9 +459,12 @@ class WindowTracker {
             }
         }
 
+        // macOS may omit a full-screen AX window while another Space is active.
+        let fullIDs = Set(SpaceSnapshot.read().values.flatMap { $0.spaces.compactMap(\.window) })
         let deadKeys: [UUID] = sessionWindows.compactMap { key, win in
             if win.wholeApp { return proxyIDs.contains(key) ? nil : key }
             if failedPIDs.contains(win.pid) { return nil }
+            if let wid = win.cgWindowID, fullIDs.contains(wid) { return nil }
             return activeElements.contains(where: { CFEqual(win.axElement, $0) }) ? nil : key
         }
         for k in deadKeys { sessionWindows.removeValue(forKey: k) }
@@ -471,6 +485,7 @@ class WindowTracker {
             let results = apps.map { $0.isHidden || $0.hide() }
             return !results.isEmpty && !results.contains(false)
         }
+        if sessionWin.nativeFullScreen { return true }
         let success = setBoolAttribute(
             sessionWin.axElement,
             attribute: kAXMinimizedAttribute as CFString,
@@ -490,6 +505,7 @@ class WindowTracker {
             let results = apps.map { !$0.isHidden || $0.unhide() }
             return !results.isEmpty && !results.contains(false)
         }
+        if sessionWin.nativeFullScreen { return true }
         let success = setBoolAttribute(
             sessionWin.axElement,
             attribute: kAXMinimizedAttribute as CFString,

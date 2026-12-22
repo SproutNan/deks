@@ -9,11 +9,20 @@ struct SwipeSmoke {
         }
         for direction in [-1.0, 1.0] {
             precondition(sample(3, 0.5, 0.4, 0) == nil)
-            precondition(sample(3, 0.5 + direction * 0.06, 0.4, 0.05) == nil)
+            precondition(sample(3, 0.5 + direction * 0.02, 0.4, 0.05) == nil)
             precondition(sample(3, 0.5 + direction * 0.18, 0.42, 0.1) == (direction > 0))
             precondition(sample(3, 0.5 + direction * 0.25, 0.42, 0.2) == nil)
             precondition(sample(0, 0, 0, 0.3) == nil)
         }
+        for (distance, duration) in [(0.077, 0.088), (-0.089, 0.120), (0.045, 0.040)] {
+            precondition(sample(3, 0.5, 0.4, 0) == nil)
+            precondition(sample(3, 0.5 + distance, 0.413, duration) == (distance > 0))
+            precondition(sample(0, 0, 0, 0.3) == nil)
+        }
+        precondition(sample(3, 0.4, 0.4, 0) == nil)
+        precondition(sample(3, 0.48, 0.4, 0.008) == nil)
+        precondition(sample(3, 0.44, 0.4, 0.35) == nil)
+        precondition(sample(0, 0, 0, 0.4) == nil)
         for n in [2, 4] {
             precondition(sample(n, 0.4, 0.4, 0) == nil)
             precondition(sample(n, 0.8, 0.4, 0.12) == nil)
@@ -24,14 +33,23 @@ struct SwipeSmoke {
         precondition(sample(3, 0.5, 0.4, 0) == nil)
         precondition(sample(3, 0.6, 0.8, 0.12) == nil)
         precondition(sample(3, 0.9, 0.45, 0.18) == nil)
-        let a = UUID(), b = UUID(), c = UUID()
-        var cycle = SwipeCycle()
-        precondition(cycle.target([a,b,c], focused: a, reverse: false) == b)
-        precondition(cycle.target([b,a,c], focused: b, reverse: false) == c)
-        precondition(cycle.target([c,b,a], focused: c, reverse: false) == a)
-        precondition(cycle.target([a,c,b], focused: a, reverse: true) == c)
-        precondition(cycle.target([a,b], focused: b, reverse: false) == a)
-        precondition(cycle.target([], focused: nil, reverse: true) == nil)
+        let spaces = [
+            NativeSpace(id: 1, type: 0, window: nil, pid: nil),
+            NativeSpace(id: 2, type: 0, window: nil, pid: nil),
+            NativeSpace(id: 3, type: 4, window: 30, pid: 100),
+            NativeSpace(id: 4, type: 4, window: 40, pid: 100),
+            NativeSpace(id: 5, type: 4, window: 50, pid: 200)
+        ]
+        let route = NativeSpace.route(spaces, current: 3, remembered: 2, windows: [30], applications: [200])
+        precondition(route == [2,3,5])
+        precondition(NativeSpace.destination(route, current: 3, reverse: false) == 5)
+        precondition(NativeSpace.destination(route, current: 2, reverse: true) == 5)
+        precondition(NativeSpace.destination(route, current: 5, reverse: false) == 2)
+        precondition(NativeSpace.destination(route, current: 4, reverse: false) == 2)
+        let empty = NativeSpace.route(spaces, current: 1, remembered: 2, windows: [], applications: [])
+        precondition(empty == [1])
+        precondition(NativeSpace.destination(empty, current: 1, reverse: false) == nil)
+        precondition(NativeSpace.destination([], current: 2, reverse: true) == nil)
         print("Swipe checks passed")
     }
 }

@@ -139,6 +139,13 @@ final class DisplaySettings: NSView {
             let name = NSTextField(labelWithString: screen.builtIn ? "内建显示器" : side + screen.name)
             name.font = .systemFont(ofSize: 14, weight: .semibold)
             let detail = NSTextField(labelWithString: "\(Int(screen.frame.width)) × \(Int(screen.frame.height))    ·    ID \(screen.id.prefix(8))")
+            if let active = manager.activeWorkspaceId {
+                let plan = store.plan(active: active, groups: manager.workspaces)
+                if let group = manager.workspaces.first(where: { $0.id == plan.workspace(on: screen) }),
+                   let count = SpaceNavigation.shared.count(key: screen.id, group: group) {
+                    detail.stringValue += "    全屏 \(count)"
+                }
+            }
             detail.textColor = .secondaryLabelColor
             detail.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
             let info = NSStackView(views: [name, detail])
@@ -189,14 +196,10 @@ final class DisplaySettings: NSView {
                               target: self, action: #selector(toggleBadges(_:)))
         badges.state = DisplayBadges.enabled ? .on : .off
         rows.addArrangedSubview(badges)
-        let swipe = NSButton(checkboxWithTitle: "三指横滑切换本屏工作间内的窗口（系统横滑请设为四指）",
+        let swipe = NSButton(checkboxWithTitle: "三指横滑只切换本屏工作间的桌面和原生全屏空间（系统横滑请设为四指）",
                              target: self, action: #selector(toggleSwipe(_:)))
         swipe.state = TrackpadSwipe.enabled ? .on : .off
-        let fill = NSButton(checkboxWithTitle: "切换时最大化目标窗口",
-                            target: self, action: #selector(toggleFill(_:)))
-        fill.state = TrackpadSwipe.fill ? .on : .off
         rows.addArrangedSubview(swipe)
-        rows.addArrangedSubview(fill)
         let note = NSTextField(wrappingLabelWithString: "选择后立即保存，重新连接时按显示器 ID 恢复。多块屏幕选择同一工作间时，可将不同窗口拖到各屏。\n点击程序坞中的应用，会前往它所在的工作间。已在外接屏显示的窗口会直接获得焦点。")
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: 12)
@@ -207,10 +210,6 @@ final class DisplaySettings: NSView {
     @objc private func toggleSwipe(_ button: NSButton) {
         UserDefaults.standard.set(button.state == .on, forKey: "deks.swipe")
         TrackpadSwipe.shared.configure()
-    }
-
-    @objc private func toggleFill(_ button: NSButton) {
-        UserDefaults.standard.set(button.state == .on, forKey: "deks.swipeFill")
     }
 
     @objc private func toggleBadges(_ sender: NSButton) {

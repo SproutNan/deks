@@ -25,25 +25,40 @@ struct SwipePolicy {
             blocked = true
             return nil
         }
-        guard time - start >= 0.045, abs(x) >= 0.11, abs(x) > abs(y) * 1.8 else { return nil }
+        // Short flicks often finish within 60–100 ms. Require a few
+        // consecutive frames, with a higher travel floor for slow drifts.
+        let duration = time - start
+        let travel: CGFloat = duration < 0.20 ? 0.038 : 0.065
+        guard duration >= 0.022, abs(x) >= travel, abs(x) > abs(y) * 1.6 else { return nil }
         blocked = true
         return x > 0
     }
 }
 
-/// Preserve cycling order even as Deks saves a new front-to-back order.
-struct SwipeCycle {
-    private var order = [UUID]()
-    private var last: UUID?
+/// Ordered like Mission Control, with just the last desktop and owned full screens.
+struct NativeSpace: Equatable {
+    let id: UInt64
+    let type: Int
+    let window: UInt32?
+    let pid: Int32?
 
-    mutating func target(_ candidates: [UUID], focused: UUID?, reverse: Bool) -> UUID? {
-        let current = Set(candidates)
-        order.removeAll { !current.contains($0) }
-        for id in candidates where !order.contains(id) { order.append(id) }
-        guard !order.isEmpty else { last = nil; return nil }
-        let index = (focused ?? last).flatMap { order.firstIndex(of: $0) }
-        guard let next = WorkspacePolicy.step(index, count: order.count, reverse: reverse) else { return nil }
-        last = order[next]
-        return last
+    static func route(_ spaces: [Self], current: UInt64, remembered: UInt64?,
+                      windows: Set<UInt32>, applications: Set<Int32>) -> [UInt64] {
+        let desktops = spaces.filter { $0.type == 0 }.map(\.id)
+        let desktop = [current, remembered, desktops.first].compactMap { $0 }.first(where: desktops.contains)
+        return spaces.compactMap { space in
+            if space.id == desktop { return space.id }
+            guard space.type == 4 else { return nil }
+            if let window = space.window, windows.contains(window) { return space.id }
+            if let pid = space.pid, applications.contains(pid) { return space.id }
+            return nil
+        }
+    }
+
+    static func destination(_ route: [UInt64], current: UInt64, reverse: Bool) -> UInt64? {
+        guard !route.isEmpty else { return nil }
+        if route.count == 1 && route.first == current { return nil }
+        guard let i = route.firstIndex(of: current) else { return reverse ? route.last : route.first }
+        return route[(i + (reverse ? route.count - 1 : 1)) % route.count]
     }
 }

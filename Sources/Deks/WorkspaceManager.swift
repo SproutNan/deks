@@ -379,7 +379,9 @@ class WorkspaceManager {
             if let sessionWin = WindowTracker.shared.sessionWindows[id] {
                 _ = WindowTracker.shared.showSessionWindow(sessionWin)
                 if !isWindowPinned(id) { place(sessionWin, owner: workspace.id, plan: plan) }
-                sessionWindowsInOrder.append(sessionWin)
+                // Raising every full-screen window would traverse the user's
+                // Spaces during each workspace change.
+                if !sessionWin.nativeFullScreen { sessionWindowsInOrder.append(sessionWin) }
             }
         }
 
