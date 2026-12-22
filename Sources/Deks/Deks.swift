@@ -66,6 +66,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         requestPermissionsAndStart()
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MenuBarManager.shared.openSettings()
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         WorkspaceManager.shared.persistActiveWorkspaceWindowOrder()
         NotificationCenter.default.removeObserver(self)
@@ -150,7 +155,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         WorkspaceManager.shared.setManualOrganizationMode(false)
         TelemetryManager.shared.record(event: "accessibility_permissions_granted")
         setupApp()
-        showPostPermissionAssignmentHint()
+        if didRequestPermissionPromptThisLaunch && pendingDockID == nil {
+            DispatchQueue.main.async { MenuBarManager.shared.openSettings() }
+        }
     }
 
     private func relaunchApp() {
@@ -205,19 +212,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func showPostPermissionAssignmentHint() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = "设置完成"
-            alert.informativeText =
-                "点击菜单栏中的 Deks，打开「设置」→「工作间」，即可分配窗口或将工作间添加到程序坞。"
-            alert.addButton(withTitle: "知道了")
 
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
-        }
-    }
 }
 
 @MainActor

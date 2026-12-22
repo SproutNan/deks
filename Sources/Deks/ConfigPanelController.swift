@@ -145,7 +145,6 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         window.delegate = self
 
         setupUI(in: visualEffect)
-        reload()
 
         // FIX: Mark singleton as initialized AFTER setup completes.
         ConfigPanelController.isInitialized = true
@@ -174,9 +173,15 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         // accessory app. The regular `makeKeyAndOrderFront` path is enough —
         // no activation-policy promotion and no `orderFrontRegardless` hack
         // needed.
-        super.showWindow(nil)
-        self.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if let panel = window {
+            if panel.isMiniaturized { panel.deminiaturize(nil) }
+            if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }) {
+                panel.center()
+            }
+            panel.makeKeyAndOrderFront(nil)
+            panel.orderFrontRegardless()
+        }
 
         if leftMode == nil {
             if let active = WorkspaceManager.shared.activeWorkspaceId {
@@ -1276,7 +1281,6 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
                     icon: icon)
             }
         case .all, .unassigned:
-            WindowTracker.shared.synchronizeSession(workspaces: WorkspaceManager.shared.workspaces)
             let all = WindowTracker.shared.sessionWindows.values
             let filtered = all.filter { sessionWin in
                 mode == .all ||
@@ -1341,7 +1345,10 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         assign(windows[index], to: dstMode)
     }
 
-    @objc private func refreshWindows() { reload() }
+    @objc private func refreshWindows() {
+        WindowTracker.shared.synchronizeSession(workspaces: WorkspaceManager.shared.workspaces)
+        reload()
+    }
 
     @objc private func ownerChanged(_ sender: NSPopUpButton) {
         guard let raw = sender.identifier?.rawValue, let id = UUID(uuidString: raw),

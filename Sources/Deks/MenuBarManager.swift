@@ -65,6 +65,7 @@ class MenuBarManager: NSObject {
         // the popover to close whenever a child NSMenu (e.g. the "Move window
         // to…" popup) displayed, because AppKit treats the menu window as an
         // outside interaction.
+        popover.animates = false
         popover.behavior = .applicationDefined
         popover.contentViewController = MenuBarViewController()
 
@@ -263,6 +264,18 @@ class MenuBarManager: NSObject {
         popoverShownAt = nil
     }
 
+    func openSettings() {
+        TelemetryManager.shared.record(event: "settings_requested")
+        closePopoverImmediately()
+        DispatchQueue.main.async {
+            guard AXIsProcessTrusted() else {
+                NotificationCenter.default.post(name: .requestPermissionWalkthrough, object: nil)
+                return
+            }
+            ConfigPanelController.shared.showWindow()
+        }
+    }
+
     @objc private func handleAppDidResignActive() {
         // Intentionally a no-op. didResignActive also fires when a child NSMenu
         // (NSPopUpButton dropdown) takes focus — closing here would tear down the
@@ -338,6 +351,15 @@ class MenuBarViewController: NSViewController {
         stackView.spacing = 4
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
+        let settings = NSButton(title: "设置", target: self, action: #selector(settingsClicked))
+        settings.bezelStyle = .rounded
+        settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        settings.imagePosition = .imageLeading
+        settings.keyEquivalent = ","
+        settings.keyEquivalentModifierMask = .command
+        settings.toolTip = "设置"
+        settings.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(settings)
         container.addSubview(searchField)
         container.addSubview(stackView)
 
@@ -348,8 +370,10 @@ class MenuBarViewController: NSViewController {
                 equalTo: container.topAnchor, constant: Self.vPadding),
             searchField.leadingAnchor.constraint(
                 equalTo: container.leadingAnchor, constant: Self.hPadding),
-            searchField.trailingAnchor.constraint(
-                equalTo: container.trailingAnchor, constant: -Self.hPadding),
+            searchField.trailingAnchor.constraint(equalTo: settings.leadingAnchor, constant: -6),
+            settings.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.hPadding),
+            settings.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
+            settings.widthAnchor.constraint(equalToConstant: 76),
 
             stackView.topAnchor.constraint(
                 equalTo: searchField.bottomAnchor, constant: 12),
@@ -666,14 +690,6 @@ class MenuBarViewController: NSViewController {
         )
         addRow(newBtn, spacingAfter: 2)
 
-        let settingsBtn = makeFooterButton(
-            title: "设置",
-            symbol: "gearshape.fill",
-            tint: .secondaryLabelColor,
-            action: #selector(settingsClicked)
-        )
-        addRow(settingsBtn, spacingAfter: 2)
-
         if #available(macOS 13.0, *) {
             let enabled = (SMAppService.mainApp.status == .enabled)
             let loginBtn = makeFooterButton(
@@ -843,18 +859,7 @@ class MenuBarViewController: NSViewController {
     }
 
     @objc private func settingsClicked() {
-        if !AXIsProcessTrusted() {
-            NotificationCenter.default.post(name: .requestPermissionWalkthrough, object: nil)
-            MenuBarManager.shared.closePopover()
-            return
-        }
-        // Close the popover SYNCHRONOUSLY (no fade-out animation) before
-        // showing Settings. `performClose` animates asynchronously — even
-        // with a deferred show, the popover's floating-level window was
-        // still in flight when the settings window became key, which caused
-        // the "need to click Settings twice" bug.
-        MenuBarManager.shared.closePopoverImmediately()
-        ConfigPanelController.shared.showWindow()
+        MenuBarManager.shared.openSettings()
     }
 }
 
