@@ -61,7 +61,7 @@ private final class BadgePanel: NSPanel {
         pill.addSubview(dot)
         nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
         nameLabel.textColor = .white
-        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.lineBreakMode = .byClipping
         nameLabel.maximumNumberOfLines = 1
         pill.addSubview(nameLabel)
     }
@@ -73,7 +73,9 @@ private final class BadgePanel: NSPanel {
         nameLabel.stringValue = group.displayName
         dot.layer?.backgroundColor = group.color.nsColor.cgColor
         let size = nameLabel.intrinsicContentSize
-        let width = min(220, ceil(size.width) + 32)
+        // Leave room for the text cell insets and rounding on mixed-scale screens.
+        let textWidth = max(size.width, nameLabel.attributedStringValue.size().width)
+        let width = min(screen.visibleFrame.width - 24, ceil(textWidth) + 42)
         let top = min(screen.visibleFrame.maxY, screen.frame.maxY - NSStatusBar.system.thickness)
         let rect = NSRect(x: round(screen.frame.midX - width / 2), y: floor(top - 26),
                           width: width, height: 22)
