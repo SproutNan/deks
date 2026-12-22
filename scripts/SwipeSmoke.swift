@@ -51,6 +51,20 @@ struct SwipeSmoke {
         precondition(NativeSpace.destination(route, current: 2, reverse: true) == 5)
         precondition(NativeSpace.destination(route, current: 5, reverse: false) == 2)
         precondition(NativeSpace.destination(route, current: 4, reverse: false) == 2)
+        // Two desktops followed by two full-screen windows (left HP).
+        let left = Array(spaces.prefix(4))
+        let leftRoute = NativeSpace.route(left, current: 3, remembered: nil,
+                                          windows: [30,40], applications: [])
+        precondition(leftRoute == [2,3,4])
+        precondition(NativeSpace.steps(left, allowed: leftRoute, current: 4, target: 2) == [3,2])
+        precondition(NativeSpace.steps(left, allowed: leftRoute, current: 2, target: 4) == [3,4])
+        // An intervening desktop is OK, an unrelated full screen is not.
+        precondition(NativeSpace.steps(spaces, allowed: [1,3], current: 1, target: 3) == [2,3])
+        precondition(NativeSpace.steps(spaces, allowed: [1,3], current: 3, target: 1) == [2,1])
+        precondition(NativeSpace.steps(spaces, allowed: [2,3,5], current: 3, target: 5) == nil)
+        precondition(NativeSpace.steps(spaces, allowed: [2,3,5], current: 3, target: 4) == nil)
+        precondition(NativeSpace.steps(spaces, allowed: [2,3], current: 2, target: 3) == [3])
+        precondition(NativeSpace.steps(spaces, allowed: [2,3], current: 3, target: 2) == [2])
         let empty = NativeSpace.route(spaces, current: 1, remembered: 2, windows: [], applications: [])
         precondition(empty == [1])
         precondition(NativeSpace.destination(empty, current: 1, reverse: false) == nil)

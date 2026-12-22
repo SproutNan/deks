@@ -49,7 +49,10 @@ struct NativeSpace: Equatable {
     static func route(_ spaces: [Self], current: UInt64, remembered: UInt64?,
                       windows: Set<UInt32>, applications: Set<Int32>) -> [UInt64] {
         let desktops = spaces.filter { $0.type == 0 }.map(\.id)
-        let desktop = [current, remembered, desktops.first].compactMap { $0 }.first(where: desktops.contains)
+        let from = spaces.firstIndex { $0.id == current } ?? 0
+        let nearest = spaces.indices.filter { spaces[$0].type == 0 }
+            .min { abs($0 - from) < abs($1 - from) }.map { spaces[$0].id }
+        let desktop = [current, remembered, nearest].compactMap { $0 }.first(where: desktops.contains)
         return spaces.compactMap { space in
             if space.id == desktop { return space.id }
             guard space.type == 4 else { return nil }
@@ -65,6 +68,18 @@ struct NativeSpace: Equatable {
               let to = spaces.firstIndex(where: { $0.id == target }),
               abs(to - from) == 1 else { return nil }
         return to - from
+    }
+
+    // A full-screen Space is traversable only if the current workspace owns it.
+    // Other regular desktops can lie between a user's desktop and a full screen.
+    static func steps(_ spaces: [Self], allowed: [UInt64], current: UInt64, target: UInt64) -> [UInt64]? {
+        guard current != target, allowed.contains(target),
+              let from = spaces.firstIndex(where: { $0.id == current }),
+              let to = spaces.firstIndex(where: { $0.id == target }) else { return nil }
+        let direction = from < to ? 1 : -1
+        let path = stride(from: from + direction, through: to, by: direction).map { spaces[$0] }
+        guard path.allSatisfy({ $0.type == 0 || allowed.contains($0.id) }) else { return nil }
+        return path.map(\.id)
     }
 
     static func destination(_ route: [UInt64], current: UInt64, reverse: Bool) -> UInt64? {

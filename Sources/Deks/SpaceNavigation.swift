@@ -52,8 +52,9 @@ final class SpaceNavigation {
     static let shared = SpaceNavigation()
     private var desktops = [String: UInt64]()
     private var navigating = false
+    private var pending: (key: String, group: UUID, reverse: Bool)?
 
-    private func route(_ display: SpaceSnapshot.Display, key: String, group: Workspace) -> [UInt64] {
+    private func route(_ display: SpaceSnapshot.Display, key: String, group: Workspace, remember: Bool = true) -> [UInt64] {
         let tracker = WindowTracker.shared
         var windows = Set<UInt32>(), apps = Set<Int32>()
         for ref in group.assignedWindows {
@@ -95,7 +96,7 @@ final class SpaceNavigation {
                 windows.insert(wid)
             }
         }
-        if display.spaces.contains(where: { $0.id == display.current && $0.type == 0 }) {
+        if remember, display.spaces.contains(where: { $0.id == display.current && $0.type == 0 }) {
             desktops[key] = display.current
         }
         return NativeSpace.route(display.spaces, current: display.current, remembered: desktops[key],
@@ -118,69 +119,113 @@ final class SpaceNavigation {
     }
 
     func step(screen: NSScreen, key: String, group: Workspace, reverse: Bool) {
-        guard !navigating, screen.frame.contains(NSEvent.mouseLocation),
+        if navigating {
+            pending = (key, group.id, reverse)
+            return
+        }
+        guard screen.frame.contains(NSEvent.mouseLocation),
               NSScreen.screens.count == 1 || NSScreen.screensHaveSeparateSpaces else { return }
         let before = SpaceSnapshot.read()
         guard let display = before[key], before.count == NSScreen.screens.count else { return }
         let allowed = route(display, key: key, group: group)
-        guard allowed.count > 1 else { return }
+        guard allowed.count > 1 else {
+            report("no_owned_fullscreen", count: allowed.count)
+            return
+        }
         guard let target = NativeSpace.destination(allowed, current: display.current, reverse: reverse),
               let space = display.spaces.first(where: { $0.id == target }) else {
             report("no_destination", count: allowed.count)
             return
         }
 
-        let method: String
-        if let offset = NativeSpace.adjacentOffset(display.spaces, current: display.current, target: target) {
-            // macOS routes Move Left/Right a Space to the screen under the pointer.
-            guard moveOne(offset, screen: screen) else {
-                report("shortcut_unavailable", count: allowed.count)
-                return
-            }
-            method = "adjacent"
-        } else {
-            // Never walk through excluded Spaces or open the all-screen overview.
-            guard raiseExactWindow(space, screen: screen, group: group) else {
-                report("no_direct_window", count: allowed.count)
-                return
-            }
-            method = "direct"
-        }
         navigating = true
         Task { @MainActor in
-            defer { self.navigating = false }
-            try? await Task.sleep(for: .milliseconds(560))
-            let after = SpaceSnapshot.read()
-            let otherChanged = before.contains { id, value in
-                id != key && after[id]?.current != value.current
+            defer {
+                navigating = false
+                if let next = pending {
+                    pending = nil
+                    if next.key == key && next.group == group.id && valid(screen, key, group.id) {
+                        TrackpadSwipe.shared.cycle(reverse: next.reverse)
+                    }
+                }
             }
-            let status = after[key]?.current == target ? method : "not_switched"
-            report(otherChanged ? "other_screen_changed" : status, count: allowed.count)
+            guard valid(screen, key, group.id) else { return }
+            let path = NativeSpace.steps(display.spaces, allowed: allowed,
+                                         current: display.current, target: target)
+            var current = display.current
+            for next in path ?? [target] {
+                let snapshot = SpaceSnapshot.read()
+                guard valid(screen, key, group.id), let latest = snapshot[key],
+                      latest.current == current, latest.spaces == display.spaces,
+                      let activeGroup = WorkspaceManager.shared.workspaces.first(where: { $0.id == group.id })
+                else { report("changed", count: allowed.count); return }
+                // Do not record temporary desktops traversed during this gesture.
+                let stillAllowed = route(latest, key: key, group: activeGroup, remember: false)
+                if latest.spaces.contains(where: { $0.id == next && $0.type == 4 }),
+                   !stillAllowed.contains(next) { return }
+                if let offset = NativeSpace.adjacentOffset(latest.spaces, current: current, target: next) {
+                    if let error = moveOne(offset, screen: screen) {
+                        report(error, count: allowed.count)
+                        return
+                    }
+                } else if !raiseExactWindow(space, screen: screen, group: activeGroup) {
+                    report("no_direct_window", count: allowed.count)
+                    return
+                }
+                var reached = false
+                for _ in 0..<18 {
+                    try? await Task.sleep(for: .milliseconds(55))
+                    let after = SpaceSnapshot.read()
+                    if before.contains(where: { id, value in id != key && after[id]?.current != value.current }) {
+                        report("other_screen_changed", count: allowed.count)
+                        return
+                    }
+                    if after[key]?.current == next { reached = true; break }
+                    if after[key]?.current != current { break }
+                }
+                guard reached else { report("not_switched", count: allowed.count); return }
+                current = next
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+            report(path == nil ? "direct" : "verified", count: allowed.count)
         }
     }
 
-    private func moveOne(_ offset: Int, screen: NSScreen) -> Bool {
+    private func valid(_ screen: NSScreen, _ key: String, _ group: UUID) -> Bool {
+        let manager = WorkspaceManager.shared
+        guard TrackpadSwipe.enabled, manager.isDeksCurrentlyEnabled, let id = manager.activeWorkspaceId,
+              screen.frame.contains(NSEvent.mouseLocation), NSEvent.pressedMouseButtons == 0,
+              let display = DisplayBindings.shared.screens.first(where: { $0.id == key }) else { return false }
+        return DisplayBindings.shared.plan(active: id, groups: manager.workspaces).workspace(on: display) == group
+    }
+
+    private func moveOne(_ offset: Int, screen: NSScreen) -> String? {
         let left = offset < 0
         let code: CGKeyCode = left ? 123 : 124
         let shortcuts = UserDefaults.standard.persistentDomain(forName: "com.apple.symbolichotkeys")?[
             "AppleSymbolicHotKeys"] as? [String: [String: Any]]
         if let entry = shortcuts?[left ? "79" : "81"] {
-            if entry["enabled"] as? Bool == false { return false }
+            if entry["enabled"] as? Bool == false { return "shortcut_disabled" }
             if let value = entry["value"] as? [String: Any], let params = value["parameters"] as? [Int] {
                 guard params.count == 3, params[1] == Int(code),
-                      params[2] == Int(CGEventFlags.maskControl.rawValue) else { return false }
+                      params[2] == Int(CGEventFlags.maskControl.rawValue) else { return "shortcut_custom" }
             }
         }
-        guard NSEvent.modifierFlags.intersection([.command,.option,.shift,.control]).isEmpty,
-              let source = CGEventSource(stateID: .combinedSessionState),
+        // AppKit modifierFlags may still include the last injected Control.
+        // Only physical modifier keys should veto the next gesture.
+        let modifiers: [CGKeyCode] = [54,55,56,58,59,60,61,62]
+        if modifiers.contains(where: { CGEventSource.keyState(.hidSystemState, key: $0) }) {
+            return "modifier_held"
+        }
+        guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false),
-              screen.frame.contains(NSEvent.mouseLocation) else { return false }
-        for event in [down, up] {
-            event.flags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
-            event.post(tap: .cghidEventTap)
-        }
-        return true
+              screen.frame.contains(NSEvent.mouseLocation) else { return "event_unavailable" }
+        down.flags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
+        up.flags = []
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        return nil
     }
 
     private func raiseExactWindow(_ space: NativeSpace, screen: NSScreen, group: Workspace) -> Bool {
