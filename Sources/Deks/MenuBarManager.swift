@@ -268,10 +268,6 @@ class MenuBarManager: NSObject {
         TelemetryManager.shared.record(event: "settings_requested")
         closePopoverImmediately()
         DispatchQueue.main.async {
-            guard AXIsProcessTrusted() else {
-                NotificationCenter.default.post(name: .requestPermissionWalkthrough, object: nil)
-                return
-            }
             ConfigPanelController.shared.showWindow()
         }
     }
@@ -506,7 +502,8 @@ class MenuBarViewController: NSViewController {
         let hasFocus = focused != nil
         let activeName = hasFocus ? (focused?.appName ?? "") : "无活动窗口"
 
-        addSectionHeader("上次使用的窗口")
+        let borrowed = focused.map { WorkspaceManager.shared.isBorrowed($0.id) } ?? false
+        addSectionHeader(borrowed ? "临时使用 · 切换工作间后归还" : "上次使用的窗口")
 
         let row = NSStackView()
         row.orientation = .horizontal
@@ -802,8 +799,7 @@ class MenuBarViewController: NSViewController {
 
         let manager = WorkspaceManager.shared
         guard let index = manager.workspaces.firstIndex(where: { $0.id == targetId }) else { return }
-        let rule = focused.windowNumber.map { WindowMatchRule.windowNumber(focused.bundleID, $0) }
-            ?? .exactTitle(focused.currentTitle)
+        let rule = focused.assignmentRule
         let ref = WindowRef(id: focused.id, bundleID: focused.bundleID,
                             windowTitle: focused.currentTitle, matchRule: rule)
         manager.workspaces = WorkspaceMutations.moveWindowToFront(of: manager.workspaces,

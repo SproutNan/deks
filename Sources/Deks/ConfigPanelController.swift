@@ -110,6 +110,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     private let quitSelectedAppButton = NSButton(title: "退出所选应用", target: nil, action: nil)
     private let resetDataButton = NSButton(title: "重置所有数据", target: nil, action: nil)
     private let quitDeksButton = NSButton(title: "退出 Deks", target: nil, action: nil)
+    private let statusSubtitle = NSTextField(labelWithString: "")
     private let settingsLogoView = NSImageView()
     private var renameDebounceWorkItem: DispatchWorkItem?
     private let colorChoices: [WorkspaceColor] = [
@@ -153,11 +154,6 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func showWindow() {
-        if !AXIsProcessTrusted() {
-            NotificationCenter.default.post(name: .requestPermissionWalkthrough, object: nil)
-            return
-        }
-
         WorkspaceManager.shared.setManualOrganizationMode(true)
 
         logUI(
@@ -232,9 +228,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         settingsLogoView.translatesAutoresizingMaskIntoConstraints = false
         headerCard.addSubview(settingsLogoView)
 
-        let subtitleLabel = NSTextField(
-            labelWithString:
-                "在工作间中整理窗口，查看快捷键并调整偏好设置。")
+        let subtitleLabel = statusSubtitle
         subtitleLabel.font = .systemFont(ofSize: 12, weight: .regular)
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.maximumNumberOfLines = 2
@@ -1201,6 +1195,9 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
             rightVisibleRange.location == NSNotFound ? 0 : rightVisibleRange.location
 
         let prefs = Persistence.loadPreferences()
+        statusSubtitle.stringValue = AXIsProcessTrusted()
+            ? "从程序坞唤起其他工作间的窗口，可临时使用到下次切换。"
+            : "尚无辅助功能权限。请在系统设置 → 隐私与安全性 → 辅助功能中允许 Deks。"
         localSwitch.state = WorkspacePolicy.localSwitch ? .on : .off
         isolation.state = WorkspacePolicy.isolation ? .on : .off
         logoInHeaderToggle.state = prefs.showLogoInMenuBar ? .on : .off
@@ -1361,9 +1358,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         let manager = WorkspaceManager.shared
         if case .workspace(let id) = mode {
             guard let index = manager.workspaces.firstIndex(where: { $0.id == id }) else { return }
-            let rule = WindowTracker.shared.sessionWindows[win.id]?.windowNumber.map {
-                WindowMatchRule.windowNumber(win.bundleID, $0)
-            } ?? .exactTitle(win.title)
+            let rule = WindowTracker.shared.sessionWindows[win.id]?.assignmentRule ?? .exactTitle(win.title)
             let ref = WindowRef(id: win.id, bundleID: win.bundleID, windowTitle: win.title, matchRule: rule)
             manager.workspaces = WorkspaceMutations.moveWindowToFront(of: manager.workspaces,
                 windowID: win.id, targetIndex: index, fallbackRef: ref)
@@ -1496,7 +1491,8 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
         }
         cellView?.toolTip = win.title
         cellView?.imageView?.image = win.icon
-        cellView?.textField?.stringValue = win.appName
+        let borrowed = WorkspaceManager.shared.isBorrowed(win.id)
+        cellView?.textField?.stringValue = win.appName + (borrowed ? " · 临时使用" : "")
 
         if let titleLabel = objc_getAssociatedObject(cellView!, &cellTitleLabelKey) as? NSTextField
         {
@@ -1699,20 +1695,9 @@ extension ConfigPanelController: NSTextFieldDelegate {
         NSApp.terminate(nil)
     }
 
-    // FIX: Defer the notification to the next run loop iteration so AppKit
-    // finishes tearing down this window before handlePermissionWalkthroughRequest
-    // tries to manipulate the z-order stack. Posting synchronously here caused
-    // re-entrant orderOut on the already-closing window which corrupted ordering.
     func windowWillClose(_ notification: Notification) {
-        WorkspaceManager.shared.persistActiveWorkspaceWindowOrder()
-        let onboardingComplete = UserDefaults.standard.bool(forKey: "deks.onboardingComplete")
-        if onboardingComplete {
-            WorkspaceManager.shared.setManualOrganizationMode(false)
-        } else {
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .requestPermissionWalkthrough, object: nil)
-            }
-        }
+        if AXIsProcessTrusted() { WorkspaceManager.shared.persistActiveWorkspaceWindowOrder() }
+        WorkspaceManager.shared.setManualOrganizationMode(false)
     }
 
     private func selectedWindowID(in tableView: NSTableView, source: [UnifiedWindow]) -> UUID? {

@@ -21,3 +21,29 @@ enum WorkspacePolicy {
         return (current + (reverse ? count - 1 : 1)) % count
     }
 }
+
+/// Session-only overlay. A workspace change invalidates pending Dock callbacks too.
+struct TemporaryWindows {
+    private(set) var ids: [UUID] = []
+    private(set) var generation = 0
+
+    mutating func leave() {
+        ids.removeAll()
+        generation &+= 1
+    }
+
+    mutating func remove(_ id: UUID) { ids.removeAll { $0 == id } }
+
+    mutating func retain(_ live: Set<UUID>) { ids.removeAll { !live.contains($0) } }
+
+    mutating func borrow(_ id: UUID, from background: Set<UUID>) {
+        guard background.contains(id), !ids.contains(id) else { return }
+        ids.append(id)
+    }
+
+    func visible(_ groups: [Workspace], active: UUID) -> [UUID] {
+        let local = WorkspacePolicy.visibleIDs(groups, active: active)
+        let background = WorkspacePolicy.backgroundIDs(groups, active: active)
+        return local + ids.filter { background.contains($0) }
+    }
+}

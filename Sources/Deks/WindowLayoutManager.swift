@@ -235,18 +235,8 @@ final class WindowLayoutManager {
                 $0.id == activeId
             })
         else { return }
-        let refs = workspace.assignedWindows
-        guard !refs.isEmpty else { return }
-
-        // Resolve each ref to a live session window so we can skip ones that
-        // aren't currently open.
-        let sessionPairs: [(ref: WindowRef, session: WindowTracker.SessionWindow)] =
-            refs.compactMap { ref in
-                if let session = WindowTracker.shared.sessionWindows[ref.id] {
-                    return (ref, session)
-                }
-                return nil
-            }
+        let sessionPairs = WorkspaceManager.shared.visibleWindowIDs(active: workspace.id)
+            .compactMap { WindowTracker.shared.sessionWindows[$0] }
         guard !sessionPairs.isEmpty else { return }
 
         // Identify the currently-focused session window (prefer the stashed
@@ -255,19 +245,19 @@ final class WindowLayoutManager {
         if let element = element {
             let targetHash = CFHash(element)
             currentIndex = sessionPairs.firstIndex(where: {
-                CFHash($0.session.axElement) == targetHash
+                CFHash($0.axElement) == targetHash
             })
         }
         if currentIndex == nil, let frontmost = WindowTracker.shared.getFrontmostSessionWindow()
         {
-            currentIndex = sessionPairs.firstIndex(where: { $0.session.id == frontmost.id })
+            currentIndex = sessionPairs.firstIndex(where: { $0.id == frontmost.id })
         }
 
         let base = currentIndex ?? -1
         let count = sessionPairs.count
         let step = forward ? 1 : -1
         let nextIndex = ((base + step) % count + count) % count
-        let target = sessionPairs[nextIndex].session
+        let target = sessionPairs[nextIndex]
         NSLog(
             "[Deks] cycleFocusInWorkspace forward=\(forward) base=\(base) -> \(nextIndex) (\(target.appName))"
         )
@@ -701,8 +691,9 @@ final class WindowLayoutManager {
         else {
             return []
         }
-        return workspace.assignedWindows.compactMap {
-            WindowTracker.shared.sessionWindows[$0.id]?.axElement
+        return WorkspaceManager.shared.visibleWindowIDs(active: workspace.id).compactMap {
+            guard let win = WindowTracker.shared.sessionWindows[$0], !win.wholeApp else { return nil }
+            return win.axElement
         }
     }
 }

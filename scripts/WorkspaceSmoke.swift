@@ -18,6 +18,21 @@ struct WorkspaceSmoke {
         precondition(WorkspacePolicy.backgroundIDs(groups, active: a.id) == [second.id])
         precondition(WorkspacePolicy.visibleIDs(groups, active: empty.id) == [shared.id])
         precondition(WorkspacePolicy.backgroundIDs(groups, active: empty.id) == [first.id, second.id])
+        var temporary = TemporaryWindows()
+        let background = WorkspacePolicy.backgroundIDs(groups, active: a.id)
+        for id in [first.id, shared.id, second.id, second.id] {
+            temporary.borrow(id, from: background)
+        }
+        precondition(temporary.ids == [second.id])
+        precondition(temporary.visible(groups, active: a.id) == [first.id, shared.id, second.id])
+        precondition(WorkspaceMutations.owningWorkspaceIndex(of: second.id, in: groups) == 1)
+        let generation = temporary.generation
+        temporary.leave()
+        precondition(generation != temporary.generation && temporary.ids.isEmpty)
+        precondition(temporary.visible(groups, active: b.id) == [second.id, shared.id])
+        temporary.borrow(second.id, from: background)
+        temporary.retain([first.id])
+        precondition(temporary.ids.isEmpty)
         let moved = WorkspaceMutations.moveWindowToFront(of: groups, windowID: shared.id,
             targetIndex: 0, fallbackRef: window())
         precondition(moved[0].assignedWindows.first?.isPinned == true)

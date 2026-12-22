@@ -181,6 +181,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
+        DockWindowAccess.shared.start()
         WindowSwitchPanel.shared.configure()
         IdleManager.shared.start()
         WorkspaceManager.shared.startAutoAssigner()

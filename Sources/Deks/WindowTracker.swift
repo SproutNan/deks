@@ -187,7 +187,14 @@ class WindowTracker {
         /// against `CGWindowListCopyWindowInfo` results.
         let cgWindowID: CGWindowID?
 
+        var wholeApp = false
+        var assignmentRule: WindowMatchRule {
+            if wholeApp { return .appOnly(bundleID) }
+            return windowNumber.map { .windowNumber(bundleID, $0) } ?? .exactTitle(currentTitle)
+        }
+
         var currentTitle: String {
+            if wholeApp { return "整个应用（未单独管理窗口）" }
             var ref: CFTypeRef?
             if AXUIElementCopyAttributeValue(axElement, kAXTitleAttribute as CFString, &ref)
                 == .success
@@ -200,29 +207,63 @@ class WindowTracker {
 
     var sessionWindows: [UUID: SessionWindow] = [:]
 
+    private let compatibilityApps = Set(["com.tencent.ioa", "com.tencent.xinwechat", "com.tencent.qq"])
+    private var lastDiscovery: [String: String] = [:]
+
     func synchronizeSession(workspaces: [Workspace]) {
         let runningApps = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular
         }
         var activeElements = [AXUIElement]()
+        var proxyIDs = Set<UUID>()
+        var failedPIDs = Set<pid_t>()
         var titleOccurrences: [String: Int] = [:]
 
         for app in runningApps {
             let pid = app.processIdentifier
             let appElement = AXUIElementCreateApplication(pid)
 
+            let bundleID = app.bundleIdentifier ?? ""
+            let appName = app.localizedName ?? bundleID
+            let compatible = compatibilityApps.contains(bundleID.lowercased())
             var windowsRef: CFTypeRef?
             let result = AXUIElementCopyAttributeValue(
                 appElement, kAXWindowsAttribute as CFString, &windowsRef)
-            guard result == .success, let axWindows = windowsRef as? [AXUIElement] else { continue }
-
-            let bundleID = app.bundleIdentifier ?? ""
-            let appName = app.localizedName ?? bundleID
-
+            var axWindows = windowsRef as? [AXUIElement] ?? []
+            let listedCount = axWindows.count
+            var direct = [AXUIElement]()
+            if compatible {
+                for key in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] {
+                    var value: CFTypeRef?
+                    guard AXUIElementCopyAttributeValue(appElement, key as CFString, &value) == .success,
+                          let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { continue }
+                    let element = value as! AXUIElement
+                    direct.append(element)
+                    if !axWindows.contains(where: { CFEqual($0, element) }) { axWindows.append(element) }
+                }
+            }
+            let refs = compatible ? workspaces.flatMap(\.assignedWindows).filter { $0.bundleID == bundleID } : []
+            let appRef = refs.first { if case .appOnly = $0.matchRule { return true }; return false }
+            if result != .success && axWindows.isEmpty && appRef == nil {
+                failedPIDs.insert(pid)
+                if !compatible || sessionWindows.values.contains(where: { $0.pid == pid && !$0.wholeApp }) {
+                    continue
+                }
+            }
+            // Some apps temporarily omit minimized windows from AXWindows.
+            if compatible && appRef == nil {
+                for known in sessionWindows.values where known.pid == pid && !known.wholeApp {
+                    if !axWindows.contains(where: { CFEqual($0, known.axElement) }),
+                       boolAttributeValue(known.axElement, attribute: kAXMinimizedAttribute as CFString) == true {
+                        axWindows.append(known.axElement)
+                    }
+                }
+            }
+            let start = activeElements.count
+            if compatible && appRef != nil { axWindows.removeAll() }
             for (appWindowIndex, window) in axWindows.enumerated() {
-                activeElements.append(window)
-
-                if sessionWindows.values.contains(where: { CFEqual($0.axElement, window) }) {
+                if sessionWindows.values.contains(where: { !$0.wholeApp && CFEqual($0.axElement, window) }) {
+                    activeElements.append(window)
                     continue
                 }
 
@@ -256,16 +297,14 @@ class WindowTracker {
                 // Filter out fake "ghost" accessibility elements (like Spotify's invisible background client workers)
                 // Real visible macOS windows always have measurable standard geometric screen dimensions
                 var sizeRef: CFTypeRef?
-                guard
-                    AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef)
-                        == .success,
-                    let sizeValue = sizeRef, CFGetTypeID(sizeValue) == AXValueGetTypeID()
-                else {
-                    continue
-                }
                 var size = CGSize.zero
-                AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-                if size.width <= 50 || size.height <= 50 { continue }
+                if AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef) == .success,
+                   let sizeRef, CFGetTypeID(sizeRef) == AXValueGetTypeID() {
+                    AXValueGetValue(sizeRef as! AXValue, .cgSize, &size)
+                }
+                let directWindow = direct.contains { CFEqual($0, window) }
+                guard (size.width > 50 && size.height > 50) || directWindow else { continue }
+                activeElements.append(window)
 
                 var matchedID: UUID?
                 for ws in workspaces {
@@ -337,10 +376,29 @@ class WindowTracker {
                     cgWindowID: cgWindowIDForAXElement(window)
                 )
             }
+            if compatible {
+                let count = activeElements.count - start
+                if count == 0 {
+                    let id = appRef?.id ?? stableWindowID(seed: "whole-app|" + bundleID)
+                    proxyIDs.insert(id)
+                    sessionWindows[id] = SessionWindow(id: id, axElement: appElement, pid: pid,
+                        bundleID: bundleID, appName: appName, initialTitle: "", windowNumber: nil,
+                        cgWindowID: nil, wholeApp: true)
+                }
+                let summary = "\(listedCount)/\(direct.count)/\(count)"
+                if lastDiscovery[bundleID] != summary {
+                    lastDiscovery[bundleID] = summary
+                    TelemetryManager.shared.record(event: "window_discovery", metadata: [
+                        "bundle": bundleID, "listed_direct_tracked": summary,
+                        "mode": count == 0 ? "application" : "windows"])
+                }
+            }
         }
 
-        let deadKeys = sessionWindows.compactMap { key, win in
-            activeElements.contains(where: { CFEqual(win.axElement, $0) }) ? nil : key
+        let deadKeys: [UUID] = sessionWindows.compactMap { key, win in
+            if win.wholeApp { return proxyIDs.contains(key) ? nil : key }
+            if failedPIDs.contains(win.pid) { return nil }
+            return activeElements.contains(where: { CFEqual(win.axElement, $0) }) ? nil : key
         }
         for k in deadKeys { sessionWindows.removeValue(forKey: k) }
     }
@@ -355,6 +413,10 @@ class WindowTracker {
 
     @discardableResult
     func hideSessionWindow(_ sessionWin: SessionWindow) -> Bool {
+        if sessionWin.wholeApp {
+            guard let app = NSRunningApplication(processIdentifier: sessionWin.pid) else { return false }
+            return app.isHidden || app.hide()
+        }
         let success = setBoolAttribute(
             sessionWin.axElement,
             attribute: kAXMinimizedAttribute as CFString,
@@ -369,6 +431,10 @@ class WindowTracker {
 
     @discardableResult
     func showSessionWindow(_ sessionWin: SessionWindow) -> Bool {
+        if sessionWin.wholeApp {
+            guard let app = NSRunningApplication(processIdentifier: sessionWin.pid) else { return false }
+            return !app.isHidden || app.unhide()
+        }
         let success = setBoolAttribute(
             sessionWin.axElement,
             attribute: kAXMinimizedAttribute as CFString,
@@ -388,6 +454,10 @@ class WindowTracker {
     /// timing.
     @discardableResult
     func raiseSessionWindow(_ sessionWin: SessionWindow) -> Bool {
+        if sessionWin.wholeApp {
+            guard let app = NSRunningApplication(processIdentifier: sessionWin.pid) else { return false }
+            return true
+        }
         let status = AXUIElementPerformAction(
             sessionWin.axElement,
             kAXRaiseAction as CFString
@@ -404,6 +474,10 @@ class WindowTracker {
 
     @discardableResult
     func focusAndRaiseSessionWindow(_ sessionWin: SessionWindow) -> Bool {
+        if sessionWin.wholeApp {
+            guard let app = NSRunningApplication(processIdentifier: sessionWin.pid) else { return false }
+            return app.activate(options: [])
+        }
         let mainSet = setBoolAttribute(
             sessionWin.axElement,
             attribute: kAXMainAttribute as CFString,
@@ -430,6 +504,7 @@ class WindowTracker {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else {
             return nil
         }
+        if let proxy = sessionWindows.values.first(where: { $0.pid == pid && $0.wholeApp }) { return proxy }
         let appElement = AXUIElementCreateApplication(pid)
         var winRef: CFTypeRef?
         guard

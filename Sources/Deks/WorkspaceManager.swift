@@ -90,18 +90,11 @@ class WorkspaceManager {
     }
 
     private func makeWindowRef(from session: WindowTracker.SessionWindow) -> WindowRef {
-        let rule: WindowMatchRule
-        if let windowNumber = session.windowNumber {
-            rule = .windowNumber(session.bundleID, windowNumber)
-        } else {
-            rule = .exactTitle(session.currentTitle)
-        }
-
         return WindowRef(
             id: session.id,
             bundleID: session.bundleID,
             windowTitle: session.currentTitle,
-            matchRule: rule
+            matchRule: session.assignmentRule
         )
     }
 
@@ -189,7 +182,10 @@ class WorkspaceManager {
                         // windows/tabs still exist when they do not.
                         let inStartupLock = Date().timeIntervalSince(appLaunchTime)
                             < startupAutoAssignLockSeconds
-                        if ref.isPinned || inStartupLock {
+                        let fallback = WindowTracker.shared.sessionWindows.values.contains {
+                            $0.bundleID == ref.bundleID && $0.wholeApp
+                        }
+                        if ref.isPinned || inStartupLock || fallback {
                             validRefs.append(ref)
                         } else {
                             changed = true
@@ -361,7 +357,7 @@ class WorkspaceManager {
 
     private func applyWorkspaceVisibility(workspace: Workspace, focusTopWindow: Bool) {
         hideBackgroundWindows(active: workspace.id)
-        let visibleIDs = WorkspacePolicy.visibleIDs(workspaces, active: workspace.id)
+        let visibleIDs = visibleWindowIDs(active: workspace.id)
 
         // 2. Unminimize every window in this workspace in a tight batch, no
         // spacing — we rebuild z-order explicitly in steps 3 & 4, so we don't
@@ -498,6 +494,10 @@ class WorkspaceManager {
 
         startupRebalanceTask?.cancel()
         startupRebalanceInProgress = false
+        if activeWorkspaceId != workspaceId {
+            temporary.leave()
+            pendingBundle = nil
+        }
         WindowSwitchPanel.shared.cancel()
         applyWorkspaceVisibility(workspace: workspace, focusTopWindow: true)
 
@@ -549,7 +549,7 @@ class WorkspaceManager {
 
         var added = 0
         for session in WindowTracker.shared.sessionWindows.values {
-            if blacklist.contains(session.bundleID.lowercased()) {
+            if session.wholeApp || blacklist.contains(session.bundleID.lowercased()) {
                 continue
             }
 
@@ -608,6 +608,7 @@ class WorkspaceManager {
             fallbackRef: fallbackRef
         )
 
+        temporary.remove(session.id)
         let targetId = workspaces[index].id
         saveWorkspaces()
 
@@ -634,6 +635,7 @@ class WorkspaceManager {
     /// assignment. Called from settings after a drag-drop so the user sees the
     /// window immediately hide or show to match the pending edit.
     func refreshVisibility(for windowID: UUID) {
+        temporary.remove(windowID)
         guard let sessionWin = WindowTracker.shared.sessionWindows[windowID] else { return }
 
         let belongsToActive = WorkspaceMutations.isWindowAssignedToActive(
@@ -788,8 +790,9 @@ class WorkspaceManager {
             Task { @MainActor in
                 guard let self, self.isDeksEnabled else { return }
                 self.autoAssignNewWindows()
+                self.temporary.retain(Set(WindowTracker.shared.sessionWindows.keys))
                 if WorkspacePolicy.isolation, let active = self.activeWorkspaceId {
-                    self.hideBackgroundWindows(active: active)
+                    self.hideBackgroundWindows(active: active, periodic: true)
                 }
 
                 // Every few seconds, refresh the stored z-order of the
@@ -816,6 +819,8 @@ class WorkspaceManager {
     }
 
     func toggleDeksEnabled() {
+        temporary.leave()
+        pendingBundle = nil
         isDeksEnabled.toggle()
         WindowSwitchPanel.shared.configure()
         startupRebalanceTask?.cancel()
@@ -893,6 +898,7 @@ class WorkspaceManager {
 
         var modified = false
         for session in allSessions {
+            if session.wholeApp { continue }
             // Only auto-assign windows discovered after baseline initialization.
             // This prevents startup windows from being pulled into the active workspace.
             if !knownSessionWindowIDs.contains(session.id) {
@@ -949,15 +955,85 @@ class WorkspaceManager {
         }
     }
 
+    private var temporary = TemporaryWindows()
+    private var pendingBundle: String?
+    private var requestSerial = 0
+
+    func isBorrowed(_ id: UUID) -> Bool { temporary.ids.contains(id) }
+
+    func visibleWindowIDs(active: UUID) -> [UUID] {
+        temporary.visible(workspaces, active: active)
+    }
+
+    func dockRequested(bundle: String) {
+        guard isDeksEnabled, let active = activeWorkspaceId else { return }
+        let tracker = WindowTracker.shared
+        let background = WorkspacePolicy.backgroundIDs(workspaces, active: active)
+        guard background.contains(where: { tracker.sessionWindows[$0]?.bundleID == bundle }) else { return }
+        pendingBundle = bundle
+        requestSerial &+= 1
+        let serial = requestSerial, generation = temporary.generation
+        // Wait for the Dock to identify the actual window. During that interval
+        // isolation must not immediately minimize the window under the pointer.
+        Task { @MainActor in
+            for delay in [120, 220, 360] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard serial == self.requestSerial, generation == self.temporary.generation else { return }
+                guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle else { continue }
+                let focused = tracker.getFrontmostSessionWindow()
+                if let focused, focused.bundleID == bundle {
+                    self.borrowIfNeeded(focused.id, active: active)
+                    if self.isBorrowed(focused.id) { _ = tracker.showSessionWindow(focused) }
+                    break
+                }
+                if delay == 360 {
+                    let local = self.visibleWindowIDs(active: active)
+                    let others = self.workspaces.sorted { $0.lastActiveAt > $1.lastActiveAt }
+                        .flatMap { $0.assignedWindows.map(\.id) }
+                    if let id = (local + others).first(where: { tracker.sessionWindows[$0]?.bundleID == bundle }),
+                       let session = tracker.sessionWindows[id] {
+                        self.borrowIfNeeded(id, active: active)
+                        _ = tracker.showSessionWindow(session)
+                        _ = tracker.focusAndRaiseSessionWindow(session)
+                    }
+                }
+            }
+            if serial == self.requestSerial { self.pendingBundle = nil }
+        }
+    }
+
+    private func borrowIfNeeded(_ id: UUID, active: UUID) {
+        guard !isBorrowed(id), active == activeWorkspaceId else { return }
+        temporary.borrow(id, from: WorkspacePolicy.backgroundIDs(workspaces, active: active))
+        if isBorrowed(id) {
+            TelemetryManager.shared.record(event: "temporary_window_shown")
+            if ConfigPanelController.isInitialized && ConfigPanelController.shared.window?.isVisible == true {
+                ConfigPanelController.shared.reload()
+            }
+        }
+    }
+
     // Only touch known background windows. Never minimize a newly opened
     // permission sheet or an unclassified window because it lacks an owner.
-    private func hideBackgroundWindows(active: UUID) {
+    private func hideBackgroundWindows(active: UUID, periodic: Bool = false) {
+        let tracker = WindowTracker.shared
+        // A focused, restored window is the fallback for Dock items that
+        // provide no AXURL. Never infer intent during a workspace transition.
+        let focused = periodic ? tracker.getFrontmostSessionWindow()?.id : nil
         for id in WorkspacePolicy.backgroundIDs(workspaces, active: active) {
-            guard let session = WindowTracker.shared.sessionWindows[id] else { continue }
+            guard !isBorrowed(id), let session = tracker.sessionWindows[id],
+                  !periodic || pendingBundle != session.bundleID else { continue }
+            if session.wholeApp {
+                guard let app = NSRunningApplication(processIdentifier: session.pid), !app.isHidden else { continue }
+                if periodic && app.isActive { borrowIfNeeded(id, active: active) }
+                else { _ = tracker.hideSessionWindow(session) }
+                continue
+            }
             var minimized: CFTypeRef?
             guard AXUIElementCopyAttributeValue(session.axElement, kAXMinimizedAttribute as CFString,
                 &minimized) == .success, (minimized as? Bool) == false else { continue }
-            _ = WindowTracker.shared.hideSessionWindow(session)
+            if focused == id { borrowIfNeeded(id, active: active) }
+            else { _ = tracker.hideSessionWindow(session) }
         }
     }
 

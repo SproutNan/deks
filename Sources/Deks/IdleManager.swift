@@ -30,8 +30,8 @@ class IdleManager {
         if let activeId = activeWsId,
             let activeWs = WorkspaceManager.shared.workspaces.first(where: { $0.id == activeId })
         {
-            for ref in activeWs.assignedWindows {
-                if let win = allSessionWindows.first(where: { $0.id == ref.id }) {
+            for id in WorkspaceManager.shared.visibleWindowIDs(active: activeWs.id) {
+                if let win = allSessionWindows.first(where: { $0.id == id }) {
                     activePIDs.insert(win.pid)
                     targetToResumePIDs.insert(win.pid)
                 }
