@@ -77,6 +77,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         var wholeApp = false
     }
 
+    private var nativeRows = [UUID: WindowTracker.NativeRow]()
     private var leftWindows: [UnifiedWindow] = []
     private var rightWindows: [UnifiedWindow] = []
     private var stableOrderByMode: [String: [UUID]] = [:]
@@ -1247,6 +1248,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
             leftIdleToggle.isHidden = true
         }
 
+        nativeRows = WindowTracker.shared.nativeRows(in: WorkspaceManager.shared.workspaces)
         leftWindows = fetchWindows(for: leftMode)
         rightWindows = fetchWindows(for: rightMode)
         leftList.reloadData()
@@ -1268,6 +1270,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
                 "sequence": String(currentReload),
                 "leftCount": String(leftWindows.count),
                 "rightCount": String(rightWindows.count),
+                "rightFullScreen": String(rightWindows.filter { nativeRows[$0.id] != nil }.count),
                 "leftMode": modeDescription(leftMode),
                 "rightMode": modeDescription(rightMode),
             ]
@@ -1298,7 +1301,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
                 let appName = resolvedAppName(for: ref.bundleID)
                 let icon = fetchIcon(bundleID: ref.bundleID)
                 return UnifiedWindow(
-                    id: ref.id, bundleID: ref.bundleID, title: ref.windowTitle, appName: appName,
+                    id: ref.id, bundleID: ref.bundleID, title: nativeRows[ref.id]?.label ?? ref.windowTitle, appName: appName,
                     icon: icon, wholeApp: ref.managesApplication)
             }
         case .applications:
@@ -1328,11 +1331,20 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
                     ws.assignedWindows.contains(where: { $0.id == sessionWin.id })
                 })
             }
-            let mapped = filtered.map {
-                let icon = fetchIcon(bundleID: $0.bundleID)
+            var mapped = filtered.map { session in
+                let icon = fetchIcon(bundleID: session.bundleID)
+                let title = session.currentTitle
+                let prefix = nativeRows[session.id].map { $0.label + (title.isEmpty ? "" : " · ") } ?? ""
                 return UnifiedWindow(
-                    id: $0.id, bundleID: $0.bundleID, title: $0.currentTitle, appName: $0.appName,
-                    icon: icon, wholeApp: $0.wholeApp)
+                    id: session.id, bundleID: session.bundleID, title: prefix + title, appName: session.appName,
+                    icon: icon, wholeApp: session.wholeApp)
+            }
+            let assigned = Set(WorkspaceManager.shared.workspaces.flatMap(\.assignedWindows).map(\.id))
+            let visible = Set(mapped.map(\.id))
+            for row in nativeRows.values where !visible.contains(row.id) {
+                if mode == .unassigned && assigned.contains(row.id) { continue }
+                mapped.append(UnifiedWindow(id: row.id, bundleID: row.bundle, title: row.label,
+                    appName: row.appName, icon: fetchIcon(bundleID: row.bundle)))
             }
             return stableOrderedWindows(mapped.sorted { ($0.appName, $0.title) < ($1.appName, $1.title) }, for: mode)
         }
@@ -1418,6 +1430,17 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
             reloadData()
             return
         }
+        if let row = nativeRows[win.id] {
+            let assigned: Bool
+            if case .workspace(let id) = mode {
+                guard manager.workspaces.contains(where: { $0.id == id }) else { return }
+                assigned = true
+            } else { assigned = false }
+            guard WindowTracker.shared.bindNativeRow(row, assigned: assigned) else {
+                reloadData()
+                return
+            }
+        }
         if case .workspace(let id) = mode {
             guard let index = manager.workspaces.firstIndex(where: { $0.id == id }) else { return }
             let rule = WindowTracker.shared.sessionWindows[win.id]?.assignmentRule ?? .exactTitle(win.title)
@@ -1437,6 +1460,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         // window that was moved — windows in the active workspace that weren't
         // part of this edit are left alone.
         WorkspaceManager.shared.refreshVisibility(for: win.id)
+        if nativeRows[win.id] != nil { MenuBarManager.shared.updateTitle() }
 
         reloadData()
     }

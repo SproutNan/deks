@@ -230,6 +230,60 @@ class WindowTracker {
         return UUID(uuidString: value)
     }
 
+    /// A native full-screen space can exist without any AX window.
+    /// Keep a separate inventory so no code tries to minimize an app element.
+    struct NativeRow {
+        let id: UUID
+        let bundle: String
+        let appName: String
+        let label: String
+        let display: String
+        let space: NativeSpace
+        let identity: String
+    }
+
+    func nativeRows(in groups: [Workspace]) -> [UUID: NativeRow] {
+        let assigned = groups.flatMap(\.assignedWindows)
+        let managed = Set(assigned.filter(\.managesApplication).map(\.bundleID))
+        let screens = DisplayBindings.shared.screens
+        let external = screens.filter { !$0.builtIn }.sorted { $0.frame.midX < $1.frame.midX }
+        let snapshot = SpaceSnapshot.read()
+        var rows = [UUID: NativeRow]()
+        for screen in screens {
+            guard let display = snapshot[screen.id] else { continue }
+            let prefix = external.count == 2 && !screen.builtIn
+                ? (external.first == screen ? "左屏 " : "右屏 ") : ""
+            let name = screen.builtIn ? "内建屏" : prefix + screen.name
+            for (index, space) in display.spaces.enumerated() where space.type == 4 {
+                guard let pid = space.pid, let wid = space.window,
+                      let app = NSRunningApplication(processIdentifier: pid),
+                      let bundle = app.bundleIdentifier, !managed.contains(bundle),
+                      let key = identity(app, wid) else { continue }
+                let session = sessionWindows.values.first { $0.pid == pid && $0.cgWindowID == wid }
+                let id = session?.id ?? rememberedRef(space) ?? stableWindowID(seed: "native|" + key)
+                let label = name + " · 全屏空间 " + String(index + 1)
+                rows[id] = NativeRow(id: id, bundle: bundle, appName: app.localizedName ?? bundle,
+                    label: label, display: screen.id, space: space, identity: key)
+            }
+        }
+        return rows
+    }
+
+    func bindNativeRow(_ row: NativeRow, assigned: Bool) -> Bool {
+        guard let pid = row.space.pid, let wid = row.space.window,
+              let app = NSRunningApplication(processIdentifier: pid),
+              identity(app, wid) == row.identity,
+              SpaceSnapshot.read()[row.display]?.spaces.contains(row.space) == true else { return false }
+        if assigned {
+            liveRefs[row.identity] = row.id.uuidString
+            DisplayBindings.shared.remember(row.id, screen: row.display)
+        } else {
+            liveRefs[row.identity] = nil
+        }
+        UserDefaults.standard.set(liveRefs, forKey: Self.liveKey)
+        return true
+    }
+
     private let compatibilityApps = Set(["com.tencent.ioa", "com.tencent.xinwechat", "com.tencent.qq"])
     private var lastDiscovery: [String: String] = [:]
 
@@ -432,6 +486,11 @@ class WindowTracker {
                     }
                 }
 
+                if matchedID == nil, let number = liveNumber,
+                   nativeSpaces.contains(where: { $0.pid == pid && $0.window == number }),
+                   let key = identity(app, number) {
+                    matchedID = stableWindowID(seed: "native|" + key)
+                }
                 let id: UUID
                 if let existing = matchedID {
                     id = existing
