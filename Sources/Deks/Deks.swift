@@ -174,6 +174,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
+        WindowSwitchPanel.shared.configure()
         IdleManager.shared.start()
         WorkspaceManager.shared.startAutoAssigner()
 

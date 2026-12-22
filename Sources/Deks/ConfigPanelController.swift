@@ -58,11 +58,12 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
 
     enum ViewMode: Equatable {
         case workspace(UUID)
+        case all
         case unassigned
     }
 
     private var leftMode: ViewMode?
-    private var rightMode: ViewMode = .unassigned
+    private var rightMode: ViewMode = .all
     private var isUpdatingPopups = false
     private var reloadSequence = 0
 
@@ -88,6 +89,15 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     private let dockButton = NSButton(title: "添加到程序坞", target: nil, action: nil)
     private let leftNameField = NSTextField()
     private let leftColorSegment = NSSegmentedControl()
+    private let localSwitch = NSButton(checkboxWithTitle: "⌘ Tab 只切换当前工作间的窗口", target: nil, action: nil)
+    private let isolation = NSButton(checkboxWithTitle: "自动收起其他工作间重新出现的窗口", target: nil, action: nil)
+
+    @objc private func behaviorChanged(_ sender: NSButton) {
+        let key = sender === localSwitch ? "deks.localSwitch" : "deks.isolation"
+        UserDefaults.standard.set(sender.state == .on, forKey: key)
+        WindowSwitchPanel.shared.configure()
+    }
+
     private let leftIdleToggle = NSButton(
         checkboxWithTitle: "后台暂停", target: nil, action: nil)
     private let logoInHeaderToggle = NSButton(
@@ -415,6 +425,9 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
 
         rightPopup.translatesAutoresizingMaskIntoConstraints = false
         rightScroll.translatesAutoresizingMaskIntoConstraints = false
+        let refresh = NSButton(title: "刷新", target: self, action: #selector(refreshWindows))
+        refresh.translatesAutoresizingMaskIntoConstraints = false
+        rightContainer.addSubview(refresh)
         rightContainer.addSubview(rightPopup)
         rightContainer.addSubview(rightScroll)
 
@@ -526,8 +539,9 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
             rightPopup.topAnchor.constraint(equalTo: rightSectionLabel.bottomAnchor, constant: 6),
             rightPopup.leadingAnchor.constraint(
                 equalTo: rightContainer.leadingAnchor, constant: 10),
-            rightPopup.trailingAnchor.constraint(
-                equalTo: rightContainer.trailingAnchor, constant: -20),
+            rightPopup.trailingAnchor.constraint(equalTo: refresh.leadingAnchor, constant: -6),
+            refresh.trailingAnchor.constraint(equalTo: rightContainer.trailingAnchor, constant: -16),
+            refresh.centerYAnchor.constraint(equalTo: rightPopup.centerYAnchor),
 
             rightScroll.topAnchor.constraint(equalTo: rightPopup.bottomAnchor, constant: 16),
             rightScroll.leadingAnchor.constraint(
@@ -583,13 +597,15 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
             (
                 "全局快捷键",
                 [
+                    ("⌘Tab / ⇧⌘Tab", "在当前工作间切换窗口，松开 ⌘ 确认，Esc 取消"),
+                    ("⌃⌥M", "最大化当前窗口，再按一次还原"),
                     ("⌃⌥W", "打开窗口命令面板"),
                     ("\(switchMod)1 … \(switchMod)9", "切换到第 1 至 9 个工作间"),
                     ("⌃⇧1 … ⌃⇧9", "将当前窗口移到第 1 至 9 个工作间"),
                     ("⌥⇥", "按住 ⌥，轻按 ⇥ 依次切换工作间"),
                     ("⌥⇧⇥", "反向切换工作间"),
                     ("⌃⇧N", "新建并切换到该工作间"),
-                    ("⌃⇧D", "启用或停用 Deks"),
+                    ("⌃⇧D", "暂停或恢复 Deks，暂停时使用系统 ⌘ Tab"),
                 ]
             ),
             (
@@ -753,9 +769,13 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
             title: "外观",
             rows: [logoInHeaderToggle]
         )
+        for button in [localSwitch, isolation] {
+            button.target = self
+            button.action = #selector(behaviorChanged(_:))
+        }
         let layoutSection = makePreferencesSection(
             title: "布局",
-            rows: [gapRow]
+            rows: [gapRow, localSwitch, isolation]
         )
         let advancedSection = makePreferencesSection(
             title: "高级",
@@ -918,6 +938,8 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         leftPopup.lastItem?.representedObject = "unassigned"
         rightPopup.addItem(withTitle: "未分配的窗口")
         rightPopup.lastItem?.representedObject = "unassigned"
+        rightPopup.addItem(withTitle: "所有窗口 · 直接选择归属")
+        rightPopup.lastItem?.representedObject = "all"
 
         for ws in wss {
             leftPopup.addItem(withTitle: "工作间 · \(ws.displayName)")
@@ -942,6 +964,8 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     private func selectMode(_ mode: ViewMode?, in popup: NSPopUpButton) {
         guard let mode = mode else { return }
         switch mode {
+        case .all:
+            popup.selectItem(at: 1)
         case .unassigned:
             popup.selectItem(at: 0)
         case .workspace(let id):
@@ -956,7 +980,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
         if isUpdatingPopups { return }
 
         let selected = sender.selectedItem?.representedObject
-        let mode: ViewMode = (selected as? UUID).map { .workspace($0) } ?? .unassigned
+        let mode: ViewMode = (selected as? String) == "all" ? .all : (selected as? UUID).map { .workspace($0) } ?? .unassigned
         let source = (sender === leftPopup) ? "left" : "right"
         let previous = (sender === leftPopup) ? leftMode : rightMode
 
@@ -1057,6 +1081,13 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
             updatePopups()
             reloadData()
         }
+    }
+
+    func followWorkspace(_ id: UUID) {
+        guard window?.isVisible == true else { return }
+        renameDebounceWorkItem?.cancel()
+        leftMode = .workspace(id)
+        reload()
     }
 
     func reload() {
@@ -1165,6 +1196,8 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
             rightVisibleRange.location == NSNotFound ? 0 : rightVisibleRange.location
 
         let prefs = Persistence.loadPreferences()
+        localSwitch.state = WorkspacePolicy.localSwitch ? .on : .off
+        isolation.state = WorkspacePolicy.isolation ? .on : .off
         logoInHeaderToggle.state = prefs.showLogoInMenuBar ? .on : .off
         developerDiagnosticsToggle.state = prefs.developerDiagnosticsEnabled ? .on : .off
         windowGapSlider.integerValue = prefs.windowGap
@@ -1242,10 +1275,11 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
                     id: ref.id, bundleID: ref.bundleID, title: ref.windowTitle, appName: appName,
                     icon: icon)
             }
-        case .unassigned:
+        case .all, .unassigned:
             WindowTracker.shared.synchronizeSession(workspaces: WorkspaceManager.shared.workspaces)
             let all = WindowTracker.shared.sessionWindows.values
             let filtered = all.filter { sessionWin in
+                mode == .all ||
                 !WorkspaceManager.shared.workspaces.contains(where: { ws in
                     ws.assignedWindows.contains(where: { $0.id == sessionWin.id })
                 })
@@ -1256,7 +1290,7 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
                     id: $0.id, bundleID: $0.bundleID, title: $0.currentTitle, appName: $0.appName,
                     icon: icon)
             }
-            return stableOrderedWindows(mapped, for: mode)
+            return stableOrderedWindows(mapped.sorted { ($0.appName, $0.title) < ($1.appName, $1.title) }, for: mode)
         }
     }
 
@@ -1301,40 +1335,36 @@ class ConfigPanelController: NSWindowController, NSWindowDelegate {
     private func moveItem(from src: Side, index: Int, to dst: Side) {
         let srcMode = src == .left ? leftMode : rightMode
         let dstMode = dst == .left ? leftMode : rightMode
-        let win = (src == .left ? leftWindows : rightWindows)[index]
+        let windows = src == .left ? leftWindows : rightWindows
+        guard windows.indices.contains(index), let dstMode, dstMode != .all,
+              srcMode != dstMode else { return }
+        assign(windows[index], to: dstMode)
+    }
 
-        if case .workspace(let id) = srcMode,
-            let wsIndex = WorkspaceManager.shared.workspaces.firstIndex(where: { $0.id == id })
-        {
-            WorkspaceManager.shared.workspaces[wsIndex].assignedWindows.removeAll {
-                $0.id == win.id
+    @objc private func refreshWindows() { reload() }
+
+    @objc private func ownerChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.identifier?.rawValue, let id = UUID(uuidString: raw),
+              let win = rightWindows.first(where: { $0.id == id }) else { return }
+        let target = sender.selectedItem?.representedObject as? UUID
+        assign(win, to: target.map(ViewMode.workspace) ?? .unassigned)
+    }
+
+    private func assign(_ win: UnifiedWindow, to mode: ViewMode) {
+        let manager = WorkspaceManager.shared
+        if case .workspace(let id) = mode {
+            guard let index = manager.workspaces.firstIndex(where: { $0.id == id }) else { return }
+            let rule = WindowTracker.shared.sessionWindows[win.id]?.windowNumber.map {
+                WindowMatchRule.windowNumber(win.bundleID, $0)
+            } ?? .exactTitle(win.title)
+            let ref = WindowRef(id: win.id, bundleID: win.bundleID, windowTitle: win.title, matchRule: rule)
+            manager.workspaces = WorkspaceMutations.moveWindowToFront(of: manager.workspaces,
+                windowID: win.id, targetIndex: index, fallbackRef: ref)
+        } else {
+            for i in manager.workspaces.indices {
+                manager.workspaces[i].assignedWindows.removeAll { $0.id == win.id }
             }
         }
-
-        if case .workspace(let id) = dstMode,
-            let wsIndex = WorkspaceManager.shared.workspaces.firstIndex(where: { $0.id == id })
-        {
-            let ref: WindowRef
-            if let sessionWin = WindowTracker.shared.sessionWindows[win.id],
-                let windowNumber = sessionWin.windowNumber
-            {
-                ref = WindowRef(
-                    id: win.id,
-                    bundleID: win.bundleID,
-                    windowTitle: win.title,
-                    matchRule: .windowNumber(win.bundleID, windowNumber)
-                )
-            } else {
-                ref = WindowRef(
-                    id: win.id,
-                    bundleID: win.bundleID,
-                    windowTitle: win.title,
-                    matchRule: .exactTitle(win.title)
-                )
-            }
-            WorkspaceManager.shared.workspaces[wsIndex].assignedWindows.append(ref)
-        }
-
         WorkspaceManager.shared.saveWorkspaces()
         WorkspaceManager.shared.persistActiveWorkspaceWindowOrder()
 
@@ -1359,7 +1389,8 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
         -> NSView?
     {
         let win = (tableView === leftList) ? leftWindows[row] : rightWindows[row]
-        let identifier = NSUserInterfaceItemIdentifier("ModernCell")
+        let showOwner = tableView === rightList && rightMode == .all
+        let identifier = NSUserInterfaceItemIdentifier(showOwner ? "OwnerCell" : "ModernCell")
 
         var cellView =
             tableView.makeView(withIdentifier: identifier, owner: nil) as? NSTableCellView
@@ -1401,6 +1432,21 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
             newCell.addSubview(imgView)
             newCell.addSubview(nameLabel)
             newCell.addSubview(titleLabel)
+            nameLabel.lineBreakMode = .byTruncatingTail
+            if showOwner {
+                let owner = NSPopUpButton()
+                owner.controlSize = .small
+                owner.translatesAutoresizingMaskIntoConstraints = false
+                owner.target = self
+                owner.action = #selector(ownerChanged(_:))
+                newCell.addSubview(owner)
+                NSLayoutConstraint.activate([
+                    owner.widthAnchor.constraint(equalToConstant: 144),
+                    owner.trailingAnchor.constraint(equalTo: newCell.trailingAnchor, constant: -6),
+                    owner.centerYAnchor.constraint(equalTo: newCell.centerYAnchor)
+                ])
+            }
+            let trailing: CGFloat = showOwner ? -158 : -12
 
             NSLayoutConstraint.activate([
                 bgBox.topAnchor.constraint(equalTo: newCell.topAnchor),
@@ -1414,12 +1460,12 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
                 imgView.heightAnchor.constraint(equalToConstant: 30),
 
                 nameLabel.leadingAnchor.constraint(equalTo: imgView.trailingAnchor, constant: 12),
-                nameLabel.trailingAnchor.constraint(equalTo: newCell.trailingAnchor, constant: -12),
+                nameLabel.trailingAnchor.constraint(equalTo: newCell.trailingAnchor, constant: trailing),
                 nameLabel.bottomAnchor.constraint(equalTo: newCell.centerYAnchor, constant: 1),
 
                 titleLabel.leadingAnchor.constraint(equalTo: imgView.trailingAnchor, constant: 12),
                 titleLabel.trailingAnchor.constraint(
-                    equalTo: newCell.trailingAnchor, constant: -12),
+                    equalTo: newCell.trailingAnchor, constant: trailing),
                 titleLabel.topAnchor.constraint(equalTo: newCell.centerYAnchor, constant: 3),
             ])
 
@@ -1431,6 +1477,17 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
             cellView = newCell
         }
 
+        if showOwner, let owner = cellView?.subviews.compactMap({ $0 as? NSPopUpButton }).first {
+            owner.identifier = NSUserInterfaceItemIdentifier(win.id.uuidString)
+            owner.removeAllItems()
+            owner.addItem(withTitle: "未分配")
+            for (i, ws) in WorkspaceManager.shared.workspaces.enumerated() {
+                owner.addItem(withTitle: "\(i+1) · \(ws.displayName)")
+                owner.lastItem?.representedObject = ws.id
+                if ws.assignedWindows.contains(where: { $0.id == win.id }) { owner.selectItem(at: i+1) }
+            }
+        }
+        cellView?.toolTip = win.title
         cellView?.imageView?.image = win.icon
         cellView?.textField?.stringValue = win.appName
 
@@ -1460,6 +1517,7 @@ extension ConfigPanelController: NSTableViewDataSource, NSTableViewDelegate {
         guard let source = info.draggingSource as? NSTableView, source !== tableView else {
             return []
         }
+        if tableView === rightList && rightMode == .all { return [] }
         tableView.setDropRow(tableView.numberOfRows, dropOperation: .above)
         return .move
     }
@@ -1685,6 +1743,7 @@ extension ConfigPanelController: NSTextFieldDelegate {
     private func modeDescription(_ mode: ViewMode?) -> String {
         guard let mode else { return "none" }
         switch mode {
+        case .all: return "all"
         case .unassigned:
             return "unassigned"
         case .workspace(let id):

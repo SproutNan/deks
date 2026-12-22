@@ -360,23 +360,15 @@ class WorkspaceManager {
     }
 
     private func applyWorkspaceVisibility(workspace: Workspace, focusTopWindow: Bool) {
-        if workspace.assignedWindows.isEmpty {
-            return
-        }
-
-        // 1. Hide everything not assigned to the target workspace.
-        for sessionWin in WindowTracker.shared.sessionWindows.values {
-            if !workspace.assignedWindows.contains(where: { $0.id == sessionWin.id }) {
-                WindowTracker.shared.hideSessionWindow(sessionWin)
-            }
-        }
+        hideBackgroundWindows(active: workspace.id)
+        let visibleIDs = WorkspacePolicy.visibleIDs(workspaces, active: workspace.id)
 
         // 2. Unminimize every window in this workspace in a tight batch, no
         // spacing — we rebuild z-order explicitly in steps 3 & 4, so we don't
         // depend on the unminimize ordering to establish stacking.
         var sessionWindowsInOrder: [WindowTracker.SessionWindow] = []
-        for ref in workspace.assignedWindows {
-            if let sessionWin = WindowTracker.shared.sessionWindows[ref.id] {
+        for id in visibleIDs {
+            if let sessionWin = WindowTracker.shared.sessionWindows[id] {
                 _ = WindowTracker.shared.showSessionWindow(sessionWin)
                 sessionWindowsInOrder.append(sessionWin)
             }
@@ -475,6 +467,7 @@ class WorkspaceManager {
     }
 
     func switchTo(workspaceId: UUID, force: Bool = false, source: String = "unknown") {
+        guard isDeksEnabled else { return }
         if manualOrganizationMode && !force {
             TelemetryManager.shared.record(
                 event: "workspace_switch_blocked_manual_mode",
@@ -505,15 +498,8 @@ class WorkspaceManager {
 
         startupRebalanceTask?.cancel()
         startupRebalanceInProgress = false
-        if workspace.assignedWindows.isEmpty {
-            // Hide only windows belonging to other groups, leaving untracked windows alone.
-            let ids = Set(workspaces.flatMap { $0.assignedWindows }.filter { !$0.isPinned }.map(\.id))
-            for win in WindowTracker.shared.sessionWindows.values where ids.contains(win.id) {
-                WindowTracker.shared.hideSessionWindow(win)
-            }
-        } else {
-            applyWorkspaceVisibility(workspace: workspace, focusTopWindow: true)
-        }
+        WindowSwitchPanel.shared.cancel()
+        applyWorkspaceVisibility(workspace: workspace, focusTopWindow: true)
 
         // Remember the workspace we're leaving so ⌥Tab can jump back.
         if let currentActive = activeWorkspaceId, currentActive != workspaceId {
@@ -533,6 +519,9 @@ class WorkspaceManager {
         )
         MenuBarManager.shared.updateTitle()
         HUDManager.shared.show(workspace: workspaces[wsIndex])
+        if manualOrganizationMode && ConfigPanelController.isInitialized {
+            ConfigPanelController.shared.followWorkspace(workspaceId)
+        }
     }
 
     @discardableResult
@@ -554,7 +543,7 @@ class WorkspaceManager {
         WindowTracker.shared.synchronizeSession(workspaces: workspaces)
 
         let blacklist = Set([
-            "com.apple.finder", "com.apple.dock", "com.apple.systemuiserver",
+            "com.apple.dock", "com.apple.systemuiserver",
             "com.neelbansal.deks", "com.apple.loginwindow", "",
         ])
 
@@ -624,7 +613,7 @@ class WorkspaceManager {
 
         // If the window isn't in the active workspace anymore, hide it so the
         // user immediately sees it leave the current screen.
-        if targetId != activeWorkspaceId {
+        if targetId != activeWorkspaceId && !isWindowPinned(session.id) {
             _ = WindowTracker.shared.hideSessionWindow(session)
         }
 
@@ -652,7 +641,8 @@ class WorkspaceManager {
             activeId: activeWorkspaceId,
             workspaces: workspaces
         )
-        if belongsToActive {
+        let unassigned = WorkspaceMutations.owningWorkspaceIndex(of: windowID, in: workspaces) == nil
+        if unassigned || belongsToActive || isWindowPinned(windowID) || !isDeksEnabled {
             _ = WindowTracker.shared.showSessionWindow(sessionWin)
         } else {
             _ = WindowTracker.shared.hideSessionWindow(sessionWin)
@@ -798,6 +788,9 @@ class WorkspaceManager {
             Task { @MainActor in
                 guard let self, self.isDeksEnabled else { return }
                 self.autoAssignNewWindows()
+                if WorkspacePolicy.isolation, let active = self.activeWorkspaceId {
+                    self.hideBackgroundWindows(active: active)
+                }
 
                 // Every few seconds, refresh the stored z-order of the
                 // active workspace so the next switch restores the most
@@ -824,6 +817,9 @@ class WorkspaceManager {
 
     func toggleDeksEnabled() {
         isDeksEnabled.toggle()
+        WindowSwitchPanel.shared.configure()
+        startupRebalanceTask?.cancel()
+        startupRebalanceInProgress = false
         
         if isDeksEnabled {
             // Re-enable: restart the auto-assigner
@@ -909,7 +905,7 @@ class WorkspaceManager {
                 // Must explicitly filter out background framework binaries
                 let bundle = session.bundleID.lowercased()
                 let excludedBundles = [
-                    "com.apple.finder", "com.apple.dock", "com.apple.systemuiserver",
+                    "com.apple.dock", "com.apple.systemuiserver",
                     "com.neelbansal.deks", "com.apple.loginwindow", "",
                 ]
                 if !excludedBundles.contains(bundle) {
@@ -953,69 +949,15 @@ class WorkspaceManager {
         }
     }
 
-    // Enforce that only active workspace windows remain visible.
-    // When a background window tries to show, launch a new instance instead.
-    private func enforceActiveWorkspaceVisibility() {
-        guard !manualOrganizationMode,
-            let activeId = activeWorkspaceId,
-            let activeIndex = workspaces.firstIndex(where: { $0.id == activeId })
-        else { return }
-
-        let timeSinceLaunch = Date().timeIntervalSince(appLaunchTime)
-        if timeSinceLaunch < startupGracePeriodSeconds {
-            return
-        }
-
-        let activeWorkspace = workspaces[activeIndex]
-        let activeWindowIds = Set(activeWorkspace.assignedWindows.map { $0.id })
-        let activeAppBundles = Set(activeWorkspace.assignedWindows.compactMap { ref in
-            WindowTracker.shared.sessionWindows[ref.id]?.bundleID
-        })
-
-        // Get the frontmost app
-        guard let frontmostApp = NSWorkspace.shared.frontmostApplication,
-              let frontmostBundle = frontmostApp.bundleIdentifier
-        else { return }
-
-        // Check if frontmost app has any windows outside the active workspace
-        let frontmostAppSessions = WindowTracker.shared.sessionWindows.values.filter {
-            $0.bundleID == frontmostBundle
-        }
-
-        for sessionWin in frontmostAppSessions {
-            // If this window is NOT in the active workspace
-            if !activeWindowIds.contains(sessionWin.id) {
-                // Hide it
-                WindowTracker.shared.hideSessionWindow(sessionWin)
-
-                let fallbackPolicy = fallbackPolicy(for: frontmostBundle)
-                guard fallbackPolicy == .launchNewInstance else {
-                    if shouldEmitPolicyLog(for: frontmostBundle) {
-                        devLog(
-                            "policy_hide_only_applied",
-                            metadata: [
-                                "bundleID": frontmostBundle,
-                                "windowId": sessionWin.id.uuidString,
-                            ]
-                        )
-                    }
-                    continue
-                }
-
-                // If the app isn't already in the active workspace, launch a new instance
-                if !activeAppBundles.contains(frontmostBundle)
-                    && shouldLaunchNewInstance(for: frontmostBundle)
-                {
-                    devLog(
-                        "launch_new_instance_requested",
-                        metadata: [
-                            "bundleID": frontmostBundle,
-                            "source": "enforceActiveWorkspaceVisibility",
-                        ]
-                    )
-                    launchNewInstance(bundleID: frontmostBundle)
-                }
-            }
+    // Only touch known background windows. Never minimize a newly opened
+    // permission sheet or an unclassified window because it lacks an owner.
+    private func hideBackgroundWindows(active: UUID) {
+        for id in WorkspacePolicy.backgroundIDs(workspaces, active: active) {
+            guard let session = WindowTracker.shared.sessionWindows[id] else { continue }
+            var minimized: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(session.axElement, kAXMinimizedAttribute as CFString,
+                &minimized) == .success, (minimized as? Bool) == false else { continue }
+            _ = WindowTracker.shared.hideSessionWindow(session)
         }
     }
 
@@ -1248,6 +1190,13 @@ class WorkspaceManager {
         )
         HotkeyManager.shared.registerGlobalCallback(hotkey: controlShiftD) {
             WorkspaceManager.shared.toggleDeksEnabled()
+        }
+
+        let maximize = HotkeyCombo(modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue,
+                                   keyCode: 46)
+        HotkeyManager.shared.registerGlobalCallback(hotkey: maximize) {
+            guard WorkspaceManager.shared.isDeksCurrentlyEnabled else { return }
+            WindowLayoutManager.shared.toggleMaximize()
         }
 
         // Command palette (Control + Option + W) — Raycast-style window layout

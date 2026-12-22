@@ -90,6 +90,8 @@ swiftc -O scripts/Launcher.swift -o "$RESOURCES_DIR/WorkspaceLauncher"
 cp .build/release/Deks "$MACOS_DIR/"
 
 echo "🔏 Signing app bundle with identity: $SIGN_IDENTITY"
+# Finder may attach metadata when an existing build is opened in Finder.
+xattr -dr com.apple.FinderInfo "$APP_DIR" 2>/dev/null || true
 codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_DIR"
 
 echo "🔍 Verifying signature..."

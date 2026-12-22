@@ -327,6 +327,22 @@ final class WindowLayoutManager {
 
     // MARK: Single-window tiles
 
+    func toggleMaximize() {
+        guard let element = focusedWindowElement(), let screen = screen(for: element),
+              let rect = currentFrame(of: element) else { return }
+        let visible = axRect(fromCocoa: screen.visibleFrame)
+        let key = hashKey(for: element)
+        if previousFrames[key] != nil && (maximizedFrames[key] == rect || rect.equalTo(visible)) {
+            applyRestore(element: element)
+            maximizedFrames[key] = nil
+        } else {
+            applySingleWindowTile(.maximize, element: element)
+            maximizedFrames[key] = currentFrame(of: element)
+        }
+    }
+
+    private var maximizedFrames: [CFHashCode: CGRect] = [:]
+
     private func applySingleWindowTile(_ command: LayoutCommand, element: AXUIElement?) {
         guard let element = element else {
             NSLog("[Deks] applySingleWindowTile: no focused window")
@@ -395,7 +411,7 @@ final class WindowLayoutManager {
         case .rightTwoThirds:
             return cell(in: visible, gap: gap, cols: 3, rows: 1, col: 1, row: 0, colSpan: 2)
         case .maximize:
-            return cell(in: visible, gap: gap, cols: 1, rows: 1, col: 0, row: 0)
+            return visible
         case .almostMaximize:
             let inset = min(visible.width, visible.height) * 0.04
             let base = cell(in: visible, gap: gap, cols: 1, rows: 1, col: 0, row: 0)

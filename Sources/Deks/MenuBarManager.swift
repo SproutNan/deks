@@ -784,29 +784,17 @@ class MenuBarViewController: NSViewController {
         guard let targetId = sender.selectedItem?.representedObject as? UUID else { return }
         guard let focused = capturedLastFocused else { return }
 
-        for i in 0..<WorkspaceManager.shared.workspaces.count {
-            WorkspaceManager.shared.workspaces[i].assignedWindows.removeAll { $0.id == focused.id }
-        }
-
-        if let idx = WorkspaceManager.shared.workspaces.firstIndex(where: { $0.id == targetId }) {
-            let rule: WindowMatchRule
-            if let windowNumber = focused.windowNumber {
-                rule = .windowNumber(focused.bundleID, windowNumber)
-            } else {
-                rule = .exactTitle(focused.currentTitle)
-            }
-
-            let ref = WindowRef(
-                id: focused.id, bundleID: focused.bundleID, windowTitle: focused.currentTitle,
-                matchRule: rule)
-            WorkspaceManager.shared.workspaces[idx].assignedWindows.append(ref)
-            WorkspaceManager.shared.saveWorkspaces()
-            WorkspaceManager.shared.persistActiveWorkspaceWindowOrder()
-
-            if targetId != WorkspaceManager.shared.activeWorkspaceId {
-                WindowTracker.shared.hideSessionWindow(focused)
-            }
-        }
+        let manager = WorkspaceManager.shared
+        guard let index = manager.workspaces.firstIndex(where: { $0.id == targetId }) else { return }
+        let rule = focused.windowNumber.map { WindowMatchRule.windowNumber(focused.bundleID, $0) }
+            ?? .exactTitle(focused.currentTitle)
+        let ref = WindowRef(id: focused.id, bundleID: focused.bundleID,
+                            windowTitle: focused.currentTitle, matchRule: rule)
+        manager.workspaces = WorkspaceMutations.moveWindowToFront(of: manager.workspaces,
+            windowID: focused.id, targetIndex: index, fallbackRef: ref)
+        manager.saveWorkspaces()
+        manager.persistActiveWorkspaceWindowOrder()
+        manager.refreshVisibility(for: focused.id)
         MenuBarManager.shared.closePopover()
     }
 
@@ -838,7 +826,7 @@ class MenuBarViewController: NSViewController {
         guard let id else { return }
         WorkspaceManager.shared.switchTo(
             workspaceId: id,
-            source: "menu_workspace_click"
+            force: true, source: "menu_workspace_click"
         )
         MenuBarManager.shared.closePopover()
     }
@@ -849,7 +837,7 @@ class MenuBarViewController: NSViewController {
             name: "工作间 \(count + 1)", color: .purple)
         WorkspaceManager.shared.switchTo(
             workspaceId: ws.id,
-            source: "menu_new_workspace"
+            force: true, source: "menu_new_workspace"
         )
         MenuBarManager.shared.closePopover()
     }

@@ -357,7 +357,7 @@ class QuickSwitcher: NSWindowController, NSTextFieldDelegate, NSTableViewDataSou
         let ws = filteredWorkspaces[row]
         WorkspaceManager.shared.switchTo(
             workspaceId: ws.id,
-            source: "quick_switcher"
+            force: true, source: "quick_switcher"
         )
         hide()
     }

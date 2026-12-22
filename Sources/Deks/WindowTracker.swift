@@ -270,7 +270,7 @@ class WindowTracker {
                 var matchedID: UUID?
                 for ws in workspaces {
                     if let ref = ws.assignedWindows.first(where: {
-                        matches(
+                        sessionWindows[$0.id] == nil && matches(
                             ref: $0,
                             bundleID: bundleID,
                             title: title,
