@@ -869,6 +869,7 @@ class WorkspaceManager {
         pendingBundle = nil
         isDeksEnabled.toggle()
         WindowSwitchPanel.shared.configure()
+        TrackpadSwipe.shared.configure()
         startupRebalanceTask?.cancel()
         startupRebalanceInProgress = false
         

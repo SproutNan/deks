@@ -15,6 +15,14 @@
 
 需要在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Deks。程序仅管理普通应用通过辅助功能提供的可识别窗口，浏览器标签页需要先拖成独立窗口。原生全屏窗口、特殊面板或不允许最小化的窗口可能无法隔离。
 
+## 三指横滑切换窗口
+
+在「系统设置 → 触控板 → 更多手势」把「轻扫切换全屏显示应用程序」改为四指。在「Deks 设置 → 显示器」开启三指横滑，关闭设置窗口后使用。关闭 Deks 的三指功能不会修改系统设置。
+
+鼠标放到目标屏幕，三指左滑切下一个窗口，右滑切上一个。每次抬手后可继续循环。只选择该屏所属工作间中位于该屏的窗口，不包含跨工作间固定窗口、原生全屏窗口或没有窗口的应用。整应用管理时每个应用占一个位置。切换不改变工作间归属。默认将可调整大小的独立窗口最大化到屏幕可用区，可单独取消「切换时最大化目标窗口」。原生全屏仍由四指横滑切换。
+
+手势识别依赖 macOS 私有框架 MultitouchSupport，系统升级可能影响兼容性。触点只在本机内存中用于手势识别，不保存轨迹。若启动后才接入外置触控板，可关闭再开启手势选项重新检测设备。
+
 ## 设置多块显示器
 
 打开「设置 → 显示器」。内建屏可自由切换，每个外接屏默认跟随当前工作间。使用下拉菜单为外接屏选定工作间，修改立即生效。Deks 按 macOS 显示器 UUID 和工作间 UUID 保存在本机，重连时恢复。屏幕位置、连接顺序和工作间改名不影响绑定。如果更换转接器后系统报告了新的显示器 ID，需要为新 ID 再选一次。
@@ -43,5 +51,7 @@
 bash scripts/build-app.sh
 swiftc scripts/WorkspaceSmoke.swift Sources/Deks/{WorkspacePolicy,WorkspaceMutations,Models}.swift -o .build/WorkspaceSmoke
 .build/WorkspaceSmoke
+swiftc scripts/SwipeSmoke.swift Sources/Deks/{SwipePolicy,WorkspacePolicy,Models}.swift -o .build/SwipeSmoke
+.build/SwipeSmoke
 bash scripts/dock-smoke.sh
 ```

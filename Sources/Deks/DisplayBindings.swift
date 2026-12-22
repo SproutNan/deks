@@ -189,11 +189,28 @@ final class DisplaySettings: NSView {
                               target: self, action: #selector(toggleBadges(_:)))
         badges.state = DisplayBadges.enabled ? .on : .off
         rows.addArrangedSubview(badges)
+        let swipe = NSButton(checkboxWithTitle: "三指横滑切换本屏工作间内的窗口（系统横滑请设为四指）",
+                             target: self, action: #selector(toggleSwipe(_:)))
+        swipe.state = TrackpadSwipe.enabled ? .on : .off
+        let fill = NSButton(checkboxWithTitle: "切换时最大化目标窗口",
+                            target: self, action: #selector(toggleFill(_:)))
+        fill.state = TrackpadSwipe.fill ? .on : .off
+        rows.addArrangedSubview(swipe)
+        rows.addArrangedSubview(fill)
         let note = NSTextField(wrappingLabelWithString: "选择后立即保存，重新连接时按显示器 ID 恢复。多块屏幕选择同一工作间时，可将不同窗口拖到各屏。\n点击程序坞中的应用，会前往它所在的工作间。已在外接屏显示的窗口会直接获得焦点。")
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: 12)
         rows.addArrangedSubview(note)
         note.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+    }
+
+    @objc private func toggleSwipe(_ button: NSButton) {
+        UserDefaults.standard.set(button.state == .on, forKey: "deks.swipe")
+        TrackpadSwipe.shared.configure()
+    }
+
+    @objc private func toggleFill(_ button: NSButton) {
+        UserDefaults.standard.set(button.state == .on, forKey: "deks.swipeFill")
     }
 
     @objc private func toggleBadges(_ sender: NSButton) {
