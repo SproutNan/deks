@@ -1,7 +1,17 @@
 import AppKit
 
 @MainActor
-final class DisplayBadges {
+final class DisplayBadges: NSObject {
+    override init() {
+        super.init()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged),
+            name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    }
+
+    @objc private func spaceChanged() {
+        DispatchQueue.main.async { [weak self] in _ = self?.refresh() }
+    }
+
     private static let key = "deks.displayBadges"
     static var enabled: Bool {
         get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
@@ -18,6 +28,7 @@ final class DisplayBadges {
         if Self.enabled, manager.isDeksCurrentlyEnabled, store.screens.count > 1,
            let active = manager.activeWorkspaceId {
             let plan = store.plan(active: active, groups: manager.workspaces)
+            let spaces = SpaceSnapshot.read()
             for screen in NSScreen.screens {
                 guard let key = DisplayBindings.identity(screen)?.key,
                       let target = plan.screens.first(where: { $0.id == key }),
@@ -25,7 +36,8 @@ final class DisplayBadges {
                 else { continue }
                 let panel = panels[key] ?? BadgePanel()
                 panels[key] = panel
-                panel.show(group, on: screen)
+                let title = SpaceNavigation.shared.badgeTitle(key: key, group: group, display: spaces[key])
+                panel.show(group, title: title, on: screen)
                 visible.insert(key)
             }
         }
@@ -69,8 +81,8 @@ private final class BadgePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    func show(_ group: Workspace, on screen: NSScreen) {
-        nameLabel.stringValue = group.displayName
+    func show(_ group: Workspace, title: String, on screen: NSScreen) {
+        nameLabel.stringValue = title
         dot.layer?.backgroundColor = group.color.nsColor.cgColor
         let size = nameLabel.intrinsicContentSize
         // Leave room for the text cell insets and rounding on mixed-scale screens.

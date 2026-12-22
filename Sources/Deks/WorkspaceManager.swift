@@ -142,6 +142,10 @@ class WorkspaceManager {
 
         var changed = false
 
+        // A live native Space can outlast the window's AX representation.
+        let nativeRefs = Set(SpaceSnapshot.read().values.flatMap(\.spaces).compactMap {
+            WindowTracker.shared.rememberedRef($0)
+        })
         // 1. Cull closed windows & Sync Dynamic Titles
         let runningApps = NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier }
 
@@ -186,7 +190,7 @@ class WorkspaceManager {
                         let fallback = WindowTracker.shared.sessionWindows.values.contains {
                             $0.bundleID == ref.bundleID && $0.wholeApp
                         }
-                        if ref.isPinned || inStartupLock || fallback {
+                        if ref.isPinned || inStartupLock || fallback || nativeRefs.contains(ref.id) {
                             validRefs.append(ref)
                         } else {
                             changed = true

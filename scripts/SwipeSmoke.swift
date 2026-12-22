@@ -54,6 +54,11 @@ struct SwipeSmoke {
         let empty = NativeSpace.route(spaces, current: 1, remembered: 2, windows: [], applications: [])
         precondition(empty == [1])
         precondition(NativeSpace.destination(empty, current: 1, reverse: false) == nil)
+        precondition(NativeSpace.destination(empty, current: 4, reverse: true) == nil)
+        let owner = UUID()
+        precondition(NativeSpace.canRecover(owners: [owner], group: owner, missing: 1, unmatched: 1))
+        precondition(!NativeSpace.canRecover(owners: [owner, UUID()], group: owner, missing: 1, unmatched: 1))
+        precondition(!NativeSpace.canRecover(owners: [owner], group: owner, missing: 1, unmatched: 2))
         precondition(NativeSpace.destination([], current: 2, reverse: true) == nil)
         print("Swipe checks passed")
     }

@@ -64,11 +64,51 @@ final class SpaceNavigation {
                 windows.insert(number)
             }
         }
+        let owned = Set(group.assignedWindows.map(\.id))
+        for item in display.spaces {
+            if let id = tracker.rememberedRef(item), owned.contains(id), let wid = item.window {
+                windows.insert(wid)
+            }
+        }
+        // A browser title can change while Deks is stopped. Only infer a
+        // missing pairing if there is no competing workspace or live owner.
+        let groups = WorkspaceManager.shared.workspaces
+        let known = Set(groups.flatMap(\.assignedWindows).compactMap { tracker.sessionWindows[$0.id]?.cgWindowID })
+        let unclaimed = display.spaces.filter {
+            $0.type == 4 && tracker.rememberedRef($0) == nil && $0.window.map(known.contains) == false
+        }
+        for item in unclaimed {
+            guard let wid = item.window, let pid = item.pid,
+                  let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { continue }
+            let owners = Set(groups.filter { ws in
+                ws.assignedWindows.contains {
+                    $0.bundleID == bundle && tracker.sessionWindows[$0.id] == nil &&
+                        DisplayBindings.shared.preferred($0.id) == key
+                }
+            }.map(\.id))
+            let missing = group.assignedWindows.filter {
+                $0.bundleID == bundle && tracker.sessionWindows[$0.id] == nil &&
+                    DisplayBindings.shared.preferred($0.id) == key
+            }
+            if NativeSpace.canRecover(owners: owners, group: group.id, missing: missing.count,
+                                      unmatched: unclaimed.filter { $0.pid == pid }.count) {
+                windows.insert(wid)
+            }
+        }
         if display.spaces.contains(where: { $0.id == display.current && $0.type == 0 }) {
             desktops[key] = display.current
         }
         return NativeSpace.route(display.spaces, current: display.current, remembered: desktops[key],
                                  windows: windows, applications: apps)
+    }
+
+    func badgeTitle(key: String, group: Workspace, display: SpaceSnapshot.Display?) -> String {
+        guard let display, display.spaces.contains(where: { $0.id == display.current && $0.type == 4 }),
+              !route(display, key: key, group: group).contains(display.current) else { return group.displayName }
+        let owner = WorkspaceManager.shared.workspaces.first {
+            $0.id != group.id && route(display, key: key, group: $0).contains(display.current)
+        }
+        return group.displayName + " · 全屏归属 " + (owner?.displayName ?? "未匹配")
     }
 
     func count(key: String, group: Workspace) -> Int? {
@@ -83,6 +123,7 @@ final class SpaceNavigation {
         let before = SpaceSnapshot.read()
         guard let display = before[key], before.count == NSScreen.screens.count else { return }
         let allowed = route(display, key: key, group: group)
+        guard allowed.count > 1 else { return }
         guard let target = NativeSpace.destination(allowed, current: display.current, reverse: reverse),
               let space = display.spaces.first(where: { $0.id == target }) else {
             report("no_destination", count: allowed.count)
@@ -108,7 +149,7 @@ final class SpaceNavigation {
         navigating = true
         Task { @MainActor in
             defer { self.navigating = false }
-            try? await Task.sleep(for: .milliseconds(460))
+            try? await Task.sleep(for: .milliseconds(560))
             let after = SpaceSnapshot.read()
             let otherChanged = before.contains { id, value in
                 id != key && after[id]?.current != value.current

@@ -42,6 +42,10 @@ struct NativeSpace: Equatable {
     let window: UInt32?
     let pid: Int32?
 
+    static func canRecover(owners: Set<UUID>, group: UUID, missing: Int, unmatched: Int) -> Bool {
+        owners == [group] && missing == 1 && unmatched == 1
+    }
+
     static func route(_ spaces: [Self], current: UInt64, remembered: UInt64?,
                       windows: Set<UInt32>, applications: Set<Int32>) -> [UInt64] {
         let desktops = spaces.filter { $0.type == 0 }.map(\.id)
@@ -64,8 +68,7 @@ struct NativeSpace: Equatable {
     }
 
     static func destination(_ route: [UInt64], current: UInt64, reverse: Bool) -> UInt64? {
-        guard !route.isEmpty else { return nil }
-        if route.count == 1 && route.first == current { return nil }
+        guard route.count > 1 else { return nil }
         guard let i = route.firstIndex(of: current) else { return reverse ? route.last : route.first }
         return route[(i + (reverse ? route.count - 1 : 1)) % route.count]
     }

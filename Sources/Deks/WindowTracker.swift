@@ -213,6 +213,23 @@ class WindowTracker {
 
     var sessionWindows: [UUID: SessionWindow] = [:]
 
+    // Only reuse a CG window number for the lifetime of this exact app process.
+    // Keep the original window reference when a tab title changes between Deks launches.
+    private static let liveKey = "deks.runningWindowRefs.v1"
+    private var liveRefs = UserDefaults.standard.dictionary(forKey: liveKey) as? [String:String] ?? [:]
+
+    private func identity(_ app: NSRunningApplication, _ number: CGWindowID) -> String? {
+        guard let launch = app.launchDate, number != 0 else { return nil }
+        return "\(app.processIdentifier)/\(launch.timeIntervalSince1970.bitPattern)/\(number)"
+    }
+
+    func rememberedRef(_ space: NativeSpace) -> UUID? {
+        guard let number = space.window, let pid = space.pid,
+              let app = NSRunningApplication(processIdentifier: pid),
+              let key = identity(app, number), let value = liveRefs[key] else { return nil }
+        return UUID(uuidString: value)
+    }
+
     private let compatibilityApps = Set(["com.tencent.ioa", "com.tencent.xinwechat", "com.tencent.qq"])
     private var lastDiscovery: [String: String] = [:]
 
@@ -260,7 +277,14 @@ class WindowTracker {
     }
 
     func synchronizeSession(workspaces: [Workspace]) {
-        let whole = workspaces.flatMap(\.assignedWindows).filter(\.managesApplication)
+        let assigned = workspaces.flatMap(\.assignedWindows)
+        let whole = assigned.filter(\.managesApplication)
+        let assignedIDs = Set(assigned.map(\.id))
+        var nextRefs = liveRefs.filter { _, value in
+            UUID(uuidString: value).map(assignedIDs.contains) == true
+        }
+        let nativeSpaces = SpaceSnapshot.read().values.flatMap(\.spaces).filter { $0.type == 4 }
+        let reserved = Set(nativeSpaces.compactMap { rememberedRef($0) })
         let managed = Set(whole.map(\.bundleID))
         let runningApps = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !managed.contains($0.bundleIdentifier ?? "")
@@ -371,9 +395,14 @@ class WindowTracker {
                 var matchedID = liveNumber.flatMap { number in
                     sessionWindows.first { $0.value.pid == pid && $0.value.cgWindowID == number }?.key
                 }
+                if matchedID == nil, let number = liveNumber, let key = identity(app, number),
+                   let value = liveRefs[key], let id = UUID(uuidString: value),
+                   sessionWindows[id] == nil, assigned.contains(where: { $0.id == id && $0.bundleID == bundleID }) {
+                    matchedID = id
+                }
                 for ws in workspaces where matchedID == nil {
                     if let ref = ws.assignedWindows.first(where: {
-                        sessionWindows[$0.id] == nil && matches(
+                        !reserved.contains($0.id) && sessionWindows[$0.id] == nil && matches(
                             ref: $0,
                             bundleID: bundleID,
                             title: title,
@@ -460,7 +489,7 @@ class WindowTracker {
         }
 
         // macOS may omit a full-screen AX window while another Space is active.
-        let fullIDs = Set(SpaceSnapshot.read().values.flatMap { $0.spaces.compactMap(\.window) })
+        let fullIDs = Set(nativeSpaces.compactMap(\.window))
         let deadKeys: [UUID] = sessionWindows.compactMap { key, win in
             if win.wholeApp { return proxyIDs.contains(key) ? nil : key }
             if failedPIDs.contains(win.pid) { return nil }
@@ -468,6 +497,19 @@ class WindowTracker {
             return activeElements.contains(where: { CFEqual(win.axElement, $0) }) ? nil : key
         }
         for k in deadKeys { sessionWindows.removeValue(forKey: k) }
+        for window in sessionWindows.values where assignedIDs.contains(window.id) {
+            guard let number = window.cgWindowID,
+                  let app = runningApps.first(where: { $0.processIdentifier == window.pid }),
+                  let key = identity(app, number) else { continue }
+            if nextRefs[key] != window.id.uuidString {
+                nextRefs = nextRefs.filter { $0.value != window.id.uuidString }
+                nextRefs[key] = window.id.uuidString
+            }
+        }
+        if liveRefs != nextRefs {
+            liveRefs = nextRefs
+            UserDefaults.standard.set(nextRefs, forKey: Self.liveKey)
+        }
     }
 
     func discoverWindows() -> [TrackedWindow] {
